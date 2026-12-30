@@ -29,7 +29,7 @@ SPDX-License-Identifier: MIT
 
 ## Not ours: the sky data
 
-`wallpapers/AlbertaLovebirds/wallpaper/sky.js` is made from data by others, and the licenses above do not cover that data:
+`AlbertaLovebirds/wallpaper/sky.js` is made from data by others, and the licenses above do not cover that data:
 
 - Milky Way: [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851), NASA/Goddard Space Flight Center Scientific Visualization Studio. Gaia DR2: ESA/Gaia/DPAC.
 - Stars: Bright Star Catalogue, 5th revised edition (Hoffleit and Warren).

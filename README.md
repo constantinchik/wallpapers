@@ -1,11 +1,13 @@
-# Style
+# Wallpapers
 
-How our devices look.
+## [Alberta Lovebirds](AlbertaLovebirds/README.md)
 
-- **[Wallpapers](wallpapers/README.md)**
-  - [Alberta Lovebirds](wallpapers/AlbertaLovebirds/README.md): a parallax of Alberta in 18 moods, animated and as still pictures
+[![Alberta Lovebirds in the Aurora mood](AlbertaLovebirds/docs/previews/aurora.gif)](AlbertaLovebirds/README.md)
 
-[![Alberta Lovebirds in the Aurora mood](wallpapers/AlbertaLovebirds/docs/previews/aurora.gif)](wallpapers/AlbertaLovebirds/README.md)
+A parallax made from a combination of photos we took in Alberta. Animated, in 18 moods, with still pictures for wide and tall screens.
+
+- [All moods, with pictures to download](AlbertaLovebirds/docs/previews/README.md)
+- [About it, and how to install it](AlbertaLovebirds/README.md)
 
 ## License
 

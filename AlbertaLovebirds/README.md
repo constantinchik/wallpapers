@@ -71,4 +71,4 @@ Not real: the view faces where the Milky Way stands best, not where the lake lie
 
 ## License
 
-Art: [CC BY-NC-SA 4.0](../../LICENSE.md): use, share and change it with credit, not commercially, and under the same license. Scripts: MIT. The sky data is by NASA, ESA/Gaia/DPAC and the Bright Star Catalogue.
+Art: [CC BY-NC-SA 4.0](../LICENSE.md): use, share and change it with credit, not commercially, and under the same license. Scripts: MIT. The sky data is by NASA, ESA/Gaia/DPAC and the Bright Star Catalogue.

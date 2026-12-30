@@ -152,4 +152,4 @@ Still pictures: [wide](breath-wide.jpg), [tall](breath-tall.jpg)
 
 ## License
 
-[CC BY-NC-SA 4.0](../../../../LICENSE.md): use, share and change these with credit, not commercially, and under the same license.
+[CC BY-NC-SA 4.0](../../../LICENSE.md): use, share and change these with credit, not commercially, and under the same license.
