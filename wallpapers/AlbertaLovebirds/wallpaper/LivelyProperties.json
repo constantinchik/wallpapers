@@ -1,0 +1,6 @@
+{
+  "palette": { "type": "textbox", "value": "2B2263 6B2E73 AB4086 F15F9A F7999D FFF6EE", "text": "Colors, dark to light (each mood has its own in palettes.json)" },
+  "fps": { "type": "slider", "min": 10, "max": 60, "step": 5, "value": 30, "text": "Frames per second" },
+  "motion": { "type": "slider", "min": 0, "max": 200, "step": 10, "value": 100, "text": "Movement (%)" },
+  "place": { "type": "textbox", "value": "51.72 -116.51", "text": "Place whose stars Space shows: latitude longitude" }
+}

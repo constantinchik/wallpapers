@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<!-- The animated wallpaper, shown by Lively. A landscape that knows only light and dark, drawn by landscape.js. The palette gives it its colors:
+     six, dark to light, then optionally the seconds of one trip around the color wheel (negative: only swing a little to both sides),
+     then optionally "/" and six more for the sky, then optionally "/ scene:name": what moves in it (see Scenes).
+     Everything is one pass over the screen per frame. In a browser, index.html?Fire shows a mood. -->
+<html><head><meta charset="utf-8"><title>Alberta Lovebirds</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="c"></canvas>
+<script src="landscape.js"></script>
+<script>
+const canvas = document.getElementById('c'), gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'low-power'});
+const tall = innerHeight > innerWidth;
+let fps = 30, motion = 1, paused = false, timer = 0, cycle = 0, now = null, from = null, to = null, fade = 1, last = 0, clock = 0, lutAt = -1, mouse = [0,0], look = [0,0];
+
+// Scenes: each is compiled on its own, so a mood only pays for what it shows. NIGHT replaces the sky and the sun
+const Scenes = {day:'', aurora:'NIGHT', meteor:'NIGHT', space:'NIGHT', christmas:'NIGHT', fireworks:'NIGHT', halloween:'NIGHT', confetti:'', colorloop:''};
+
+// Halloween: where the mansion stands on the shore (the middle of its foot on the screen, and its height), the dead tree, and Death
+const Home = tall ? [.775,.655,.150] : [.672,.735,.215], Dead = tall ? [.690,.960,.330] : [.172,.925,.430], Reaper = tall ? [.388,.800,.300] : [.262,.894,.380], vec = a => `vec3(${a.map(v => v.toFixed(4))})`;
+
+const vs = `precision highp float;
+void main(){ gl_Position = vec4(gl_VertexID == 1 ? 3. : -1.,gl_VertexID == 2 ? 3. : -1.,0,1);
+}`;
+// What some scenes use
+const shared = `
+float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i = floor(p), f = p-i; f *= f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+#ifdef NIGHT
+// P = place in the sky, see main()
+float stars(vec2 P, float n, float some, float r){ vec2 g = P*n, i = floor(g); float h = hash(i); if (h > some) return 0.;
+  vec2 c = vec2(hash(i+7.1),hash(i+3.7))*.7 + .15; float big = .55 + .45*hash(i+1.3);
+  return smoothstep(r*big*n,0.,length(g-i-c))*(.35 + .65*big)*(.65 + .35*sin(t*(.4 + 1.3*h/some) + h*900.)); }
+#endif
+#ifdef aurora
+vec3 lights(vec2 P){ vec3 sum = vec3(0);
+  for (int k = 0; k < 3; k++) { float i = float(k);
+    float base = .47 - i*.10 + .055*sin(P.x*(2.6 + i*.7) + t*.06 + i*2.1) + .025*sin(P.x*7.1 - t*.09 + i*4.);
+    float h = base - P.y; if (h < -.03) continue;
+    float x = P.x + .03*sin(h*9. + t*.1 + i);                                                 // the rays lean and wander
+    float ray = .35 + .65*noise(vec2(x*34. + i*17.,t*.16)); ray *= .55 + .45*noise(vec2(x*5. - t*.05,i*9. + t*.04));
+    float g = smoothstep(-.03,.02,h)*exp(-max(h,0.)*(5.5 + 3.*noise(vec2(x*12.,i*5. + t*.1))));
+    sum += mix(vec3(.05,.95,.52),vec3(.46,.12,.92),smoothstep(.03,.30,h))*g*ray*(1.-i*.18); }
+  return sum; }
+#endif
+#ifdef meteor
+// Meteors: shower() says where each head is and which way it flies, then its length, width, light and kind: 0 meteor, 1 fireball or a piece of it, 2 the smoke it leaves
+uniform vec4 heads[10], looks[10]; uniform vec3 flare; uniform highp int strips[64];
+vec3 meteors(vec2 P, float x_){ int some = strips[clamp(int(x_*64.),0,63)]; if (some == 0) return vec3(0); vec3 sum = vec3(0);
+  for (int k = 0; k < 10; k++) { if ((some >> k & 1) == 0) continue; vec4 a = heads[k], l = looks[k]; vec2 q = P-a.xy; float back = -dot(q,a.zw), side = q.x*a.w - q.y*a.z, u = back/l.x; if (u > 1. || back < -.12 || abs(side) > .12) continue;
+    if (l.w > 1.5) { if (u < 0.) continue; side += (noise(vec2(back*9.,t*.25)) - .5)*.05*l.y; float w = .0012 + .010*l.y*(.4 + noise(vec2(back*22.,4.)));                   // the smoke drifts apart and fades
+      sum += vec3(.30,.55,.95)*l.z*exp(-side*side/(w*w))*sin(u*3.1416)*(.45 + .75*noise(vec2(back*30.,t*.3))); continue; }
+    side = abs(side); float px = .7/size.y, w = l.y*pow(max(0.,1.-u),.7)*smoothstep(-l.y*1.5,l.y*5.,back), r = dot(q,q)/(l.y*l.y);
+    vec3 tint = mix(vec3(.80,1.,.96),mix(vec3(.30,.62,1.),vec3(.52,.24,1.),smoothstep(.15,.75,u)),smoothstep(0.,.22,u));                                                  // white-green at the head, then blue, then violet
+    float fall = back > 0. ? pow(1.-u,1.7) : 0.; sum += l.z*(tint*fall*(smoothstep(w + px,w*.2,side) + .22*exp(-side/(l.y*3.2))*smoothstep(0.,l.y*9.,back)) + vec3(.80,.97,1.)*(1.1*exp(-r*.32) + .16*exp(-sqrt(r)*.42)));
+    if (l.w > .5 && back > 0.) { vec2 g = vec2((back + dot(a.xy,a.zw))*150.,(dot(P,vec2(a.w,-a.z)))*230.), i = floor(g); float s = hash(i), life = 1.-u*1.6; if (s > .80 && life > 0. && side < .004 + back*.045)                        // sparks fall off it
+      sum += l.z*mix(vec3(1.,.86,.62),vec3(.55,.75,1.),hash(i+3.1))*life*smoothstep(.34,.05,length(g-i-.5))*(.5 + .5*sin(t*19. + s*300.)); } }
+  return sum; }
+#endif
+#ifdef space
+// The real sky, see drawSky: red, green, blue, and how much of it is a star. y = height in the picture. The glow gets richer colors, the stars twinkle
+vec3 heaven(vec2 at, vec2 P){ vec4 real = textureLod(skies,vec2(at.x,1.-at.y/.65),0.); vec3 c = real.rgb*mix(vec3(1),vec3(.92,.80,1.26),.7); float l = dot(c,vec3(.3,.5,.2)); c = max(vec3(0),mix(vec3(l),c,1.75 - .75*min(1.,real.a*3.)));
+  return c*(1.-smoothstep(0.,.22,real.a)*.50*noise(P*45. + vec2(t*.9,-t*.7))); }
+// A satellite glides over every 40 seconds, brightest halfway. mid, W = middle and width of the sky
+vec3 satellite(vec2 P, float mid, float W){ float n = floor(t/40.), f = (t - n*40. - 6.)/19.; if (f < 0. || f > 1.) return vec3(0); float a = hash(vec2(n,2.)), way = hash(vec2(n,5.)) < .5 ? -1. : 1.;
+  vec2 q = P - vec2(mid + W*way*(f-.5)*1.1,.10 + .22*a + (a-.5)*.30*(f-.5)); float r = dot(q,q); return vec3(1.,.96,.88)*sin(f*3.1416)*(1.1*exp(-r*700000.) + .16*exp(-r*50000.)); }
+#endif
+#ifdef fireworks
+// The sparks are drawn beforehand, see drawFire; their glow comes from smaller copies of that picture
+uniform vec4 flash;
+vec3 fire(vec2 at, float soft){ vec2 q = vec2(at.x,1.-at.y/.65); return textureLod(skies,q,soft).rgb + .55*textureLod(skies,q,3.5).rgb + .60*textureLod(skies,q,5.).rgb + .50*textureLod(skies,q,6.5).rgb; }
+#endif`;
+// The landscape: nine layers, from the clouds (0) to the ledge (8), each with its tone in red, open water in blue and where it is in alpha
+const fs = `
+precision highp float; out vec4 o; uniform sampler2D l0, l1, l2, l3, l4, l5, l6, l7, l8, colors, skies, sprite; uniform vec2 size, cam; uniform vec3 sun; uniform float t, alpha, seen, depth[9], shore;
+${shared}
+vec2 at(vec2 u, int k){ return (u - cam*depth[k] + .035)/1.07; }                             // the layers are 3.5% larger than the screen on every side
+#ifdef christmas
+// The Christmas tree is 200 x 270 units, see santa(): red = where it is, blue = its star. Foot = where it stands on the screen, Tall = its height there; Moon = from the middle, and down
+  #ifdef TALL
+const vec2 Foot = vec2(.665,.951), Moon = vec2(.075,.200); const float Tall = .280;
+  #else
+const vec2 Foot = vec2(.186,.905), Moon = vec2(.107,.170); const float Tall = .430;
+  #endif
+vec4 pine(vec2 q, float lod){ return q.x > 0. && q.x < 200. && q.y > 0. && q.y < 270. ? textureLod(sprite,(q + vec2(0.,300.))/vec2(400.,570.),lod) : vec4(0); }
+// Red and white lights that blink, one in some cells of a grid, where there is a tree to hold them. The grid of the forest has 756 units to the height of the screen
+vec4 bulbs(vec2 G, float cell, float some, bool forest){ mat2 lean = mat2(.921,.389,-.389,.921); G = lean*G; vec2 i = floor(G/cell); float h = hash(i + cell); if (h > some) return vec4(0); h /= some;
+  vec2 c = (i + .5 + .42*(vec2(hash(i + 3.7),hash(i + 8.1)) - .5))*cell, at = c*lean; if (forest && hash(i + 6.6) > smoothstep(660.,540.,at.y)) return vec4(0);        // fewer toward the ground
+  if ((forest ? texture(l8,(at/vec2(756.*size.x/size.y,756.) + .035)/1.07).a : pine(at,2.5).r + .35) < .93) return vec4(0);
+  float r = length(G-c)/(cell*.33), k = hash(i + 5.3), on = .5 + .5*sin(t*(1.3 + 1.7*k) + k*60.); on = .16 + .84*on*on; float glow = max(0.,1.-r*.7);
+  return vec4((h < .55 ? vec3(1.,.07,.06) : vec3(1.,.93,.80))*on,smoothstep(.66,.34,r) + .55*glow*glow); }
+#endif
+#ifdef halloween
+const vec3 Home = ${vec(Home)}, Dead = ${vec(Dead)}, Reaper = ${vec(Reaper)};
+  #ifdef TALL
+const vec2 Moon = vec2(.050,.215);
+  #else
+const vec2 Moon = vec2(.120,.225);
+  #endif
+// The drawings of haunt() on the screen: q = place in a drawing, tall = how many of its units fit in the height of the screen
+vec4 drawn(vec2 q, vec2 from, vec2 area, float tall){ return q.x > 0. && q.x < area.x && q.y > 0. && q.y < area.y ? textureLod(sprite,(q + from)/vec2(400.,570.),max(0.,log2(4.*tall/size.y))) : vec4(0); }
+// Lightning: now and then, 5 to 50 seconds apart, usually about 17. x = its light, y = seconds since it struck, z = its number
+vec3 strike(){ float n = floor(t/11.), f = t - n*11. - 1. - 8.*hash(vec2(n,3.1)); if (f < 0. || f > 2.5 || hash(vec2(n,7.7)) > .62) return vec3(0.,9.,n);
+  return vec3(exp(-f*9.) + (f > .17 ? .9*exp(-(f-.17)*4.) : 0.),f,n); }
+float jag(float y, float n){ float a = 0.; for (int k = 0; k < 4; k++) { float m = 7.*pow(2.3,float(k)), z = y*m, i = floor(z); a += (mix(hash(vec2(i,n+float(k))),hash(vec2(i+1.,n+float(k))),z-i)-.5)*.62/m*3.2/(1.+float(k)*.35); } return a; }
+float bolt(vec2 P, vec3 z, float mid, float W){ float x = mid + W*(-.36 + .72*hash(vec2(z.z,1.9))), d = abs(P.x - x - jag(P.y,z.z)), g = .0011/(d + .0006) + .17*exp(-d*20.);
+  float from = .14 + .2*hash(vec2(z.z,5.)), way = hash(vec2(z.z,8.)) < .5 ? -1. : 1.; if (P.y > from) { float e = abs(P.x - x - jag(from,z.z) - way*(P.y-from)*.75 - jag(P.y,z.z+40.) + jag(from,z.z+40.)); g += .0006/(e + .0006)*smoothstep(from + .24,from + .1,P.y); }
+  return g*smoothstep(.45,.0,z.y)*(z.y > .09 && z.y < .17 ? .25 : 1.); }
+// Bats: where each is, how big and how it leans comes from flock(), with the bats in each of 64 strips of the picture; here their wings beat, folding on the way up
+uniform vec4 bat[14]; uniform highp int strips[64];
+float bats(vec2 P, float x_){ int some = strips[clamp(int(x_*64.),0,63)]; if (some == 0) return 0.; float sum = 0.; for (int k = 0; k < 14; k++) { if ((some >> k & 1) == 0) continue; vec4 b = bat[k]; vec2 q = P - b.xy; float s2 = dot(b.zw,b.zw); if (dot(q,q) > s2*1.3) continue;
+    q = vec2(q.x*b.z + q.y*b.w,q.y*b.z - q.x*b.w)/s2; float i = float(k), e = .0010/sqrt(s2), beat = t*(27. + 7.*hash(vec2(i,2.2))) + i*1.9, up = sin(beat) + .25*sin(beat*2.), glide = smoothstep(.55,.80,noise(vec2(t*1.3,i*5.)));
+    up = mix(up,-.25,glide); q.y += .10*cos(beat)*(1.-glide); float x = abs(q.x)/(1. - .34*max(0.,cos(beat))*(1.-glide)), y = q.y + (x*1.05 - x*x*.55)*up; if (x > 1.) continue;
+    float top = -.34*sin(min(1.,x*1.25)*2.6)*(1.-x*.45) + .10*smoothstep(.75,1.,x), low = .30*abs(cos(x*7.))*(1.-x) - .06;
+    float wing = smoothstep(-e,e,y-top)*smoothstep(-e,e,low-y)*step(x,.98), body = smoothstep(1. + e*5.,1.-e*5.,length(vec2(q.x/.11,(q.y-.02)/.32))), ear = smoothstep(e,-e,abs(abs(q.x)-.06)-.05*smoothstep(-.42,-.24,q.y))*step(-.42,q.y)*step(q.y,-.2);
+    sum = max(sum,max(wing,max(body,ear))); }
+  return sum; }
+// Something in the dark forest looks at you, and blinks. 796 units to the height of the screen
+vec3 eyes(vec2 G){ const float cell = 46.; vec2 i = floor(G/cell); float h = hash(i + 4.4); if (h > .5) return vec3(0);
+  vec2 c = (i + .5 + .5*(vec2(hash(i + 1.7),hash(i + 6.1)) - .5))*cell, q = G-c; q.x = abs(q.x) - 3.; if (dot(q,q) > 150. || texture(l8,(c/vec2(796.*size.x/size.y,796.) + .035)/1.07,2.).a < .97) return vec3(0);
+  float k = hash(i + 9.3), there = smoothstep(.0,.25,sin(t*(.13 + .12*k) + k*40.)), shut = smoothstep(.0,.08,abs(fract(t*(.13 + .08*k) + k*7.) - .5)); q.y += q.x*.35;
+  float r = length(q*vec2(1.,1. + 2.2/(.15 + shut))*vec2(1.,.62)); return mix(vec3(1.,.16,.04),vec3(1.,.72,.12),step(.5,k))*there*shut*(smoothstep(2.,1.1,r) + .35*exp(-r*.75)); }
+#endif
+#ifdef colorloop
+// The whole rainbow lies across the scene and travels through it once in 30 seconds
+vec3 paint(float v, float row, vec2 u){ vec3 h = .5 + .5*cos(6.28319*(u.x*size.x/size.y*.32 + u.y*.22 - t/30. + vec3(0.,2./3.,1./3.)));
+  return v < .55 ? mix(h*.13 + vec3(.02,.01,.05),h*.9 + .04,v/.55) : mix(h*.9 + .04,mix(h,vec3(1),.86),(v-.55)/.45); }
+#else
+vec3 paint(float v, float row, vec2 u){ return texture(colors,vec2(v*.996 + .002,row)).rgb; }
+#endif
+float wave = 0.;
+vec4 valley(vec2 u){ vec2 p = at(u,5); vec4 c = texture(l5,p);
+  if (c.b > .5) { wave = sin(p.y*560. + 2.6*sin(p.x*23. + t*.21) + t*.9)*.6 + sin(p.y*975. + 3.1*sin(p.x*37. - t*.17) - t*1.3)*.4; vec4 there = texture(l5,p + vec2(wave*.0008,0.)); if (there.b > .5) c = there; c.r += .005*wave; }                       // the reflections ripple
+  else c.r += c.a*.030*(sin(p.x*9. + t*.07)*sin(p.x*17. - t*.11 + p.y*20.) + .6*sin(p.x*31. + t*.13 - p.y*12.))*smoothstep(.50,.58,p.y)*smoothstep(.74,.64,p.y);                                           // mist in the valley
+  return c; }
+void main(){
+  vec2 u = vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/size; vec4 a = texture(l8,at(u,8));     // front to back, until nothing shines through
+#ifdef halloween
+  vec3 zap = strike(); vec4 ledge = a; if (a.a < .996) a = vec4(0);                          // the ledge comes last, so that fog, bats and Death pass behind it
+#endif
+  if (a.a < .996) a += texture(l7,at(u,7))*(1.-a.a); if (a.a < .996) a += texture(l6,at(u,6))*(1.-a.a);
+#ifdef halloween
+  vec2 H = (u - cam*depth[5] - Home.xy)*vec2(size.x/size.y,1.)*200./Home.z + vec2(100.,190.); vec4 home = vec4(0);
+  if (a.a < .996) { home = drawn(H,vec2(0),vec2(200.),200./Home.z); home.r *= smoothstep(200.,168.,H.y); home *= 1.-a.a; a += vec4(.10 + .08*smoothstep(60.,190.,H.y),0.,0.,1.)*home.r; }                                 // the mansion has the hill's colors, and its rock fades into the slope
+#endif
+  float water = 0., mirror = 0.; if (a.a < .996) { vec4 c = valley(u); water = c.b*(1.-a.a); mirror = smoothstep(.60,.72,c.r); a += c*(1.-a.a); }                                                         // mirror: where the lake shows the sky, not the mountains
+  if (a.a < .996) a += texture(l4,at(u,4))*(1.-a.a); if (a.a < .996) a += texture(l3,at(u,3))*(1.-a.a); if (a.a < .996) a += texture(l2,at(u,2))*(1.-a.a); if (a.a < .996) a += texture(l1,at(u,1))*(1.-a.a);
+  float v = clamp(a.r/max(a.a,.001),0.,1.);
+#ifdef NIGHT
+  #ifdef christmas
+  v = v < .3 ? v : .3 + (v-.3)*.62;                                                          // the moon shines on the snow
+  #else
+  v = (v < .3 ? v : .3 + (v-.3)*.34) - .08*water;                                            // no sun: its light on the snow and the lake goes too
+  #endif
+  #ifdef meteor
+  v *= .72;                                                                                  // no moon either, so that the fireballs can light it
+  #endif
+  #ifdef fireworks
+  v *= .78;                                                                                  // dark enough for them to light it
+  #endif
+  #ifdef halloween
+  v *= .86;
+  #endif
+  #ifdef space
+  v *= .82;                                                                                  // only starlight
+  #endif
+#endif
+  vec3 color = paint(v,.25,u);
+#ifdef NIGHT
+  // P = place in the sky, in units that suit the lights: the horizon is at .55
+  float k = .55/sun.y; vec2 high = u - cam*.03, P = vec2(((high.x-.5)*size.x/size.y + .92)*k,high.y*k);
+  if (a.a < .996) { float up = smoothstep(0.,.64,P.y); vec3 c = texture(colors,vec2(.02 + .46*up*up,.75)).rgb;
+  #ifdef space
+    float low = smoothstep(.60,.40,P.y); c = c*(1.-.35*low) + heaven(vec2(high.x,P.y),P)*(.12 + .88*low)*seen + satellite(P,.92*k,k*size.x/size.y)*low;                                                         // it fades in the haze above the mountains
+  #elif !defined(christmas)
+    c += smoothstep(.55,.25,P.y)*(stars(P,17.,.36,.0026) + .7*stars(P + 4.7,41.,.30,.0017))*.9;
+  #endif
+  #ifdef aurora
+    vec3 l = lights(P); c = c*(1.-.35*min(1.,l.g)) + l;
+  #endif
+  #ifdef meteor
+    c += meteors(P,high.x); vec2 q = P-flare.xy; c += flare.z*vec3(.09,.15,.30)*exp(-dot(q,q)*9.);
+  #endif
+  #ifdef christmas
+    { vec2 moon = vec2((.92 + Moon.x)*k,Moon.y*k), q = P - moon; float far = length(q); c += vec3(.72,1.,.80)*(.24*exp(-far*far*28.) + .16*exp(-far*7.));
+      if (far < .076) { vec2 b = q + .012*vec2(noise(q*40.),noise(q*40. + 9.)); float spots = noise(mat2(.8,.6,-.6,.8)*b*26. + 5.)*.6 + noise(mat2(.6,-.8,.8,.6)*b*47.)*.4; c = mix(c,vec3(1,.97,.88)*(.91 + .09*smoothstep(.2,.7,spots)),smoothstep(.0755,.0740,far)); }
+      float W = k*size.x/size.y, go = fract(t/70. + .30)*1.5 - .25; vec2 e = (P - vec2(.92*k + W*(go-.5),moon.y + .012 + .012*sin(t*.35) - .05*(go-.6)))/vec2(.36,.09) + .5;                  // Santa crosses the moon now and then
+      if (e.x > 0. && e.x < 1. && e.y > 0. && e.y < 1.) { c = mix(c,texture(colors,vec2(.002,.25)).rgb*.8,textureLod(sprite,vec2(e.x,(200. + e.y*100.)/570.),max(0.,log2(4444.*k/size.y))).r);
+        vec2 n = (e - vec2(.9655,.34))*vec2(400.,100.); float r = dot(n,n); c += vec3(1.,.10,.06)*(smoothstep(5.,2.,r) + .55*exp(-r/40.)); } }                                                           // you know which reindeer
+  #endif
+  #ifdef halloween
+    vec2 q = P - vec2((.92 + Moon.x)*k,Moon.y*k); float far = length(q); c += vec3(1.,.36,.08)*(.34*exp(-far*far*18.) + .16*exp(-far*5.));                                                                        // a blood moon
+    if (far < .125) { float spots = noise(mat2(.8,.6,-.6,.8)*q*22. + 5.)*.6 + noise(mat2(.6,-.8,.8,.6)*q*45.)*.4; c = mix(c,mix(vec3(1.,.60,.20),vec3(.86,.26,.06),smoothstep(-.10,.13,q.y + .05*spots))*(.72 + .34*spots),smoothstep(.1215,.1200,far)); }
+    vec2 b = P*vec2(1.9,5.2) + vec2(t*.016,0.); float cloud = noise(b)*.52 + noise(b*2.3 + vec2(t*.01,7.))*.30 + noise(b*5.1 + 3.)*.18; cloud = smoothstep(.44,.80,cloud)*smoothstep(.62,.30,P.y);
+    c = mix(c,vec3(.050,.026,.060) + vec3(.55,.18,.04)*exp(-far*7.)*.35,cloud*.82);
+    if (zap.y < .5) c += vec3(.85,.82,1.)*min(1.6,bolt(P,zap,.92*k,k*size.x/size.y)); c += vec3(.42,.38,.62)*zap.x*(.22 + .55*cloud);
+  #endif
+  #ifdef fireworks
+    c += fire(vec2(high.x,P.y),0.)*step(P.y,.65) + flash.rgb*.05*exp(-(P.x-flash.a)*(P.x-flash.a)*2.);
+  #endif
+    color = mix(c,color,a.a); }
+  vec2 M = vec2(P.x + wave*.004,.49 - (u.y-shore)*k*1.5);                                    // what the lake shows here
+  #ifdef meteor
+  { float side = P.x-flare.x; color += a.a*flare.z*vec3(.15,.27,.48)*exp(-side*side*1.6)*smoothstep(.02,.30,v)*(.10 + 1.3*v);                                                                                  // a fireball lights the mountains, and the lake mirrors every meteor
+    if (water > .02) color += water*(.22 + .60*mirror)*(meteors(M,u.x) + flare.z*vec3(.05,.09,.18)*exp(-side*side*5.)); }
+  #endif
+  #ifdef fireworks
+  { float side = P.x-flash.a; color += a.a*flash.rgb*.34*(.35 + .65*exp(-side*side*1.8))*smoothstep(.02,.30,v)*(.04 + v);                                                                                  // they light up the mountains, and the lake mirrors them
+    if (water > .02) { vec3 b = vec3(0); for (int i = -2; i < 3; i++) { float n = float(i); b += fire(vec2(u.x + (wave*.0026 + .0021*sin(n*2.4 + u.y*230. + t*.6))*size.y/size.x,M.y + n*.009),2.); } color += water*(.14 + .86*mirror)*b*.36; } }
+  #endif
+  #ifdef space
+  if (water > .02) { vec3 c = vec3(0); float A = size.x/size.y;                              // the calm lake mirrors the sky, softened and drawn out downward by the ripples
+    for (int i = -3; i < 4; i++) { float n = float(i); c += heaven(vec2(u.x + (wave*.0038 + .0026*sin(n*2.4 + u.y*300. + t*.6))/A,M.y + n*.0065),P)*(1.-abs(n)*.2); }
+    color += water*(.06 + .94*mirror)*seen*(c/4.6*.55*smoothstep(.60,.36,M.y) + satellite(M,.92*k,k*A)*.5); }
+  #endif
+  #ifdef aurora
+  if (water > .02) color += water*(.10 + .42*mirror)*lights(M);                                                                                                // the lake mirrors them
+  #endif
+#else
+  if (a.a < .996) {
+    vec2 d = (u-sun.xy)*vec2(size.x/size.y,1.); float r = length(d), up = clamp(u.y/sun.y,0.,1.), sky = .10 + .62*pow(up,1.5) + .28*exp(-r*r*9.);
+    vec4 c = texture(l0,at(u - vec2(.016*sin(t*.021),0.),0)); sky = mix(sky,c.r/max(c.a,.001)*.55 + sky*.55,c.a);                                                                                          // the clouds drift
+    sky += exp(-r*r*9.)*(.030*sin(t*.35) + .013*sin(t*.83)); if (sky > .72) sky = .72 + .22*(1.-exp((.72-sky)/.22)); sky = mix(sky,1.,smoothstep(sun.z + .8/size.y,sun.z - .8/size.y,r));                                                                          // the sun breathes
+    color = mix(paint(clamp(sky,0.,1.),.75,u),color,a.a); }
+#endif
+#ifdef halloween
+  { float A = size.x/size.y; vec3 dark = texture(colors,vec2(.002,.25)).rgb; vec2 n = u - cam*depth[8];
+    if (ledge.a < .996) { float side = M.x - (.92 + Moon.x)*k; if (water > .02) color += water*(.15 + .85*mirror)*(vec3(1.,.34,.09)*.42*exp(-side*side*110.)*(.86 + .16*wave) + vec3(.30,.28,.44)*zap.x);          // the moon on the lake
+      color += a.a*zap.x*vec3(.40,.37,.58)*(.10 + .9*v);                                     // lightning on the hills
+      color = mix(color,vec3(1.,.56,.13)*(.70 + .30*noise(vec2(t*1.9,floor(H.x/22.)*7. + floor(H.y/28.)*3.))),home.b);
+      if (u.y > .60) { vec2 K = (u - cam*depth[7])*vec2(A,1.)*796.; float mist = noise(K*vec2(.011,.036) + vec2(t*.05,0.))*.6 + noise(K*vec2(.027,.07) - vec2(t*.04,3.))*.4; color = mix(color,vec3(.42,.20,.16) + zap.x*.25,smoothstep(.60,.84,u.y)*smoothstep(.05,.16,u.x)*smoothstep(.95,.86,u.x)*smoothstep(.34,.85,mist)*.55); }
+      color = mix(color,vec3(.016,.006,.016),bats(P,high.x));
+      if (zap.y < 1.7) { vec2 q = (n - Reaper.xy)*vec2(A,1.)*120./Reaper.z + vec2(30.,118.);  // Death stands behind the graves, but only lightning shows him
+  #ifndef TALL
+        q.x = 60. - q.x;
+  #endif
+        vec4 him = drawn(q,vec2(220.,0.),vec2(60.,120.),120./Reaper.z); float shown = smoothstep(1.7,.6,zap.y)*step(.02,zap.y); color = mix(color,dark*.7,him.r*shown); color = mix(color,vec3(1.,.10,.03),him.b*shown); }
+      color = mix(color,texture(colors,vec2(ledge.r/max(ledge.a,.001)*.996 + .002,.25)).rgb,ledge.a); }
+    color += ledge.r*zap.x*vec3(.95,.88,1.25);                                               // and on the tombstones
+    vec2 q = (n - Dead.xy)*vec2(A,1.)*254./Dead.z + vec2(100.,268.); vec4 tree = drawn(q,vec2(0.,300.),vec2(200.,270.),254./Dead.z); float candle = .80 + .20*noise(vec2(t*5.,1.)) - .22*smoothstep(.62,.9,noise(vec2(t*2.3,8.)));
+    color = mix(color,dark + vec3(.62,.20,.02)*tree.g*(.55 + .25*candle)*(1.-tree.b),tree.r); color = mix(color,vec3(1.,.66,.16)*candle,tree.b);
+    for (int i = 0; i < 2; i++) { vec2 g = (q - (i == 0 ? vec2(56.,242.) : vec2(153.,249.)))/vec2(1.5,1.); color += vec3(1.,.36,.05)*candle*.20*exp(-dot(g,g)/520.); }                                                   // the pumpkins light the grass
+  #ifdef TALL
+    if (n.y < .87 && (n.x > .80 || n.x < .10)) color += eyes(n*vec2(A,1.)*796.);
+  #else
+    if (n.y < .87 && (n.x > .85 || n.x < .11)) color += eyes(n*vec2(A,1.)*796.);
+  #endif
+    if (u.y > .84) { vec2 G = u*vec2(A,1.)*796. + vec2(cam.x*900.,0.); float mist = noise(vec2(G.x*.006 + t*.05,G.y*.030 - t*.02))*.55 + noise(vec2(G.x*.015 - t*.06,G.y*.055 + 4.))*.30 + noise(vec2(G.x*.040 + t*.04,G.y*.11))*.15;
+      color += (vec3(.20,.085,.085) + .22*zap.x)*smoothstep(.84,1.,u.y)*smoothstep(.22,.85,mist); } }                                                                                                              // fog creeps over the ground
+#endif
+#ifdef christmas
+  { float A = size.x/size.y, side = M.x - (.92 + Moon.x)*k; if (water > .02) color += water*(.15 + .85*mirror)*vec3(.80,1.,.86)*.40*exp(-side*side*190.)*(.86 + .16*wave);                                // the moon on the lake
+    vec2 n = u - cam*depth[8], q = (n - Foot)*vec2(A,1.)/Tall*254. + vec2(100.,268.), G = n*vec2(A,1.)*756.; vec4 tree = pine(q,max(0.,log2(1016./(Tall*size.y)))); color = mix(color,texture(colors,vec2(.002,.25)).rgb,tree.r);
+  #ifdef TALL
+    vec2 hat = n*vec2(1451.61,2580.65) - vec2(186.06,1496.39);
+  #else
+    vec2 hat = n*vec2(3674.07,2066.67) - vec2(945.78,1250.22);
+  #endif
+    if (hat.x > 0. && hat.x < 400. && hat.y > 0. && hat.y < 198.) { vec4 w = textureLod(sprite,hat/vec2(400.,570.),max(0.,log2(4.*(size.y > size.x ? 2580.65 : 2066.67)/size.y))); color = mix(color,texture(colors,vec2(.002,.25)).rgb,w.r); }
+    vec4 b = vec4(0); if (abs(q.x-100.) < 100. && q.y > 0. && q.y < 270.) b = bulbs(q,12.5,.80,false);
+  #ifdef TALL
+    else if (n.y < .87 && (n.x > .78 || n.x < .10)) b = bulbs(G,15.,.55,true)*vec4(.85);
+  #else
+    else if (n.y < .87 && (n.x > .83 || n.x < .12)) b = bulbs(G,15.,.55,true)*vec4(.85);
+  #endif
+    color = color*(1.-min(1.,b.a)*max(b.r,.35)) + b.rgb*b.a;
+    q -= vec2(100.,15.); float r = length(q); color = mix(color,vec3(1.,.86,.42),tree.b) + vec3(1.,.74,.34)*(.42 + .06*sin(t*1.3))*exp(-r/13.);                                                          // the star on top
+  }
+#endif
+  float grain = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));     // hides steps in the smooth areas
+  o = vec4(color + (grain-.5)/255.,alpha);
+}`;
+// Draws the landscape for this screen into textures 4 to 12; takes about half a second, once
+let ground = null;
+function upload(l,i) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE4 + i); gl.bindTexture(gl.TEXTURE_2D,t); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,l.canvas); filter(gl.LINEAR); l.canvas.width = 0; return t; }
+// The ledge with the couple; for Halloween with two tombstones instead, drawn when first needed
+function stage(name,w,h) { build(w,h); if (name == 'halloween' && !ground.graves) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true); ground.graves = upload(landscape(w,h,tall,'graves')[0],8); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false); }
+  gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D,name == 'halloween' ? ground.graves : ground.made[8]); }
+function build(w,h) { if (ground && ground.w == w && ground.h == h) return; if (ground) for (const t of [...ground.made,ground.graves]) if (t) gl.deleteTexture(t);
+  const v = landscape.view(tall), list = landscape(w,h,tall); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+  const made = list.map(upload);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false); ground = {w,h,made,shore:(1160-v.y)/v.h,depth:list.map(l => l.depth),sun:[(v.sun[0]-v.x)/v.w,(v.sun[1]-v.y)/v.h,v.sun[2]/v.h]}; }
+const programs = {};
+function program(scene) {
+  if (programs[scene]) return programs[scene];
+  const prog = gl.createProgram(), head = '#version 300 es\n' + [scene,Scenes[scene],tall ? 'TALL' : ''].filter(Boolean).map(n => '#define ' + n + '\n').join('');
+  for (const [k,src] of [[gl.VERTEX_SHADER,head + vs],[gl.FRAGMENT_SHADER,head + fs]]) { const s = gl.createShader(k); gl.shaderSource(s,src); gl.compileShader(s); if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(scene,gl.getShaderInfoLog(s)); gl.attachShader(prog,s); }
+  gl.linkProgram(prog); gl.useProgram(prog); const at = n => gl.getUniformLocation(prog,n);
+  gl.uniform1i(at('colors'),1); gl.uniform1i(at('sprite'),2); gl.uniform1i(at('skies'),3); for (let i = 0; i < 9; i++) gl.uniform1i(at('l' + i),4 + i); const art = scene == 'christmas' ? drawSprite(santa) : scene == 'halloween' ? drawSprite(haunt) : null; if (scene == 'space') document.head.appendChild(document.createElement('script')).src = 'sky.js';
+  return programs[scene] = {prog,art,size:at('size'),cam:at('cam'),t:at('t'),alpha:at('alpha'),seen:at('seen'),bat:at('bat'),strips:at('strips'),heads:at('heads'),looks:at('looks'),flare:at('flare'),flash:at('flash'),depth:at('depth'),sun:at('sun'),shore:at('shore')};
+}
+let scene = 'day', before = 'day';
+function filter(min) { gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,min); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE); }
+gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,gl.createTexture()); filter(gl.LINEAR);
+
+// Drawing tools for the sprites. Smooth outlines go through points; limbs are chains of circles: x, y, radius
+function pen(g) {
+  const at = (x,y,k,turn,f) => { g.save(); g.translate(x,y); g.rotate(turn); g.scale(k,k); f(); g.restore(); };
+  const blob = (x,y,r) => { g.beginPath(); g.arc(x,y,r,0,7); g.fill(); };
+  const limb = (...p) => { const n = p.length/3, k = (i,j) => p[Math.max(0,Math.min(n-1,i))*3+j]; g.beginPath();
+    for (let i = 0; i < n-1; i++) for (let u = 0; u < 1; u += .04) { const [x,y,r] = [0,1,2].map(j => { const a = k(i-1,j), b = k(i,j), c = k(i+1,j), d = k(i+2,j); return j == 2 ? b+(c-b)*u : b + u*((c-a)/2 + u*(a-2.5*b+2*c-d/2 + u*(1.5*(b-c)+(d-a)/2))); }); g.moveTo(x+r,y); g.arc(x,y,r,0,7); }
+    g.fill(); };
+  const trace = (p,closed) => { const n = p.length/2, q = i => { i = closed ? (i+n)%n : Math.max(0,Math.min(n-1,i)); return [p[i*2],p[i*2+1]]; }; g.beginPath(); g.moveTo(p[0],p[1]);
+    for (let i = 0; i < (closed ? n : n-1); i++) { const a = q(i-1), b = q(i), c = q(i+1), d = q(i+2); g.bezierCurveTo(b[0]+(c[0]-a[0])/6,b[1]+(c[1]-a[1])/6,c[0]-(d[0]-b[0])/6,c[1]-(d[1]-b[1])/6,c[0],c[1]); } };
+  const shape = (...p) => { trace(p,true); g.fill(); }, line = (w,...p) => { g.lineWidth = w; trace(p,false); g.stroke(); };
+  return {at,blob,limb,trace,shape,line}; }
+// Christmas, in units of its own: the couple's hats (400 x 200), then the sleigh flying with its team (400 x 100), then the tree (200 x 270), see pine()
+function santa(g) {
+  const {at,blob,limb,trace,shape,line} = pen(g);
+  function sleigh() {
+    line(3.4,-2,91,8,97,30,98,90,98,136,97,158,90,168,76,163,63,152,63,151,71,157,73);                                                     // runner with its scroll
+    for (const x of [36,76,116]) line(3,x+4,76,x-3,84,x+2,91,x-4,98);
+    shape(-3,43,-1,55,5,67,18,77,36,80,72,81,112,79,133,73,147,60,153,43,150,30,142,27,136,32,138,38,143,37,142,45,134,54,120,59,96,61,60,61,42,60,28,55,17,47,10,37,1,32,-7,34,-9,41,-5,45);
+    at(21,38,1,-.30,() => { g.fillRect(-9,-12,19,26); g.fillRect(-10.5,-14,22,5); shape(.5,-14,-4,-20,-9,-21,-9,-16); shape(.5,-14,5,-20,10,-21,10,-16); });   // a present
+    line(3,40,30,37,10,34,2,27,1,24,7);                                                                                                    // a candy cane
+    shape(28,62,23,48,27,32,37,21,47,16,58,16,69,24,75,38,74,62); shape(46,17,41,6,47,8,51,3,55,7,62,4,59,17);                             // the sack
+    shape(74,66,71,54,74,41,82,33,94,30,105,34,113,43,116,54,113,66); limb(90,40,7,103,49.5,5.6,118,47,4.4); limb(117.5,43.5,2.4,119,51,2.4); limb(119,47.2,3.6,125,45.6,4,129,44.2,2.6); limb(124,43,1.6,126.5,40.4,1.5);   // Santa, his arm, cuff and mitten
+    blob(97,21,9); limb(104,19.5,2.6,108.6,20.4,2.7); shape(89,22,97,24,104,24,109,24,113.5,26.5,115,32,116,38,114.5,45,109,52,103,49,96,43,90,34);   // head, nose, mustache and beard
+    shape(86,17,83,10,78,8,74,12,72,18,69,20,67,16,69,6,76,-3,87,-7,98,-3,105,5,107.5,12,97,16); limb(86.5,17.6,3.2,97,15.4,3.5,108,11.6,3.2); blob(70,20,4.4);   // hat
+  }
+  function antler() { limb(0,1,2,-5,-9,1.8,-10.5,-19,1.6,-11.5,-30,1.4,-6,-40,1,1.5,-45.5,.3); limb(-1,-3,1.4,6,-4.5,1.1,12,-13,.3); limb(-6,-11,1.4,1,-14.5,1,5,-24,.3); limb(-11.2,-24,1.2,-4,-28,.9,.5,-36,.3); limb(-11.2,-31,1.1,-15.5,-37,.8,-16,-46,.3); limb(-6.5,-39.5,.9,-6.5,-44,.7,-4,-51,.3); }
+  function reindeer() {                                                                                                                    // leaping
+    limb(64,49,8,84,49,3.3,97,56,2,104,64,1.6,107,66,2.3); limb(24,47,9,32,60,5.2,17,69,2.8,9,81,1.9,3,87,2.4);
+    shape(9,45,14,38,27,35.5,44,37.5,56,36,64,29.5,70,20,75,13,80,10.8,86,14.2,92,17.2,96,19,97,22,95,25,90,25.6,84,26.6,81.5,31,82.5,40,78,50,69,57,57,59.5,43,57.5,30,57,18,58,10,53);
+    limb(20,48,10.5,24,60,6,8,64,3,-4,74,1.9,-10,76,2.5); limb(69,49,8,86,56,3.5,83,68,2.1,77,74,1.7,75,76,2.4);
+    limb(12,42,3.4,6,38,2.8,2,31,.5); limb(77,14,1.8,70,11.5,2.6,63,8,.4); at(78,12,.78,0,antler); at(82.5,12,.68,.30,antler);
+  }
+  g.lineCap = g.lineJoin = 'round';
+  at(-44,92,.4,0,() => {                                                                                                                   // in the units of couple(), see landscape.js: the left hat hangs to the left, the right one to the right
+    const fur = (...p) => { for (let i = 0; i < p.length; i += 3) blob(p[i],p[i+1],p[i+2]); };
+    shape(536,140,518,82,482,28,430,-8,368,-24,306,-14,254,22,218,76,196,136,184,190,216,204,238,168,262,142,284,180,410,176);
+    fur(282,204,29,304,199,31,330,192,30,357,188,32,384,180,31,411,176,32,438,169,31,465,164,32,492,157,30,518,151,29,538,147,25, 198,214,30,184,226,26,212,230,26,198,238,28);
+    at(735,190,1,-.28,() => at(-735,-190,1,0,() => { shape(606,146,626,84,664,30,714,-4,774,-18,832,-6,880,32,914,88,932,150,926,214,896,226,888,170,866,124,842,128,730,140);
+    fur(608,166,25,628,162,29,654,156,31,681,150,31,708,145,32,735,140,31,762,135,32,789,130,31,815,125,30,840,120,27, 909,246,30,895,258,26,923,260,26,909,270,27); })); });                                                          // the right head is bent to the left, and so is its hat
+  at(0,200,1,0,() => { at(9,20,.70,-.03,sleigh); for (let i = 0; i < 4; i++) at(143+i*63,37-i*5+(i%2)*2,.56,-.09+.05*(i%2),reindeer); line(.9,100,47.5,150,55,215,49,350,40); line(.9,100,48,150,60,215,55,345,45); });
+  at(100,300,1,0,() => { let seed = 7; const any = (a,b) => { seed = (seed*16807)%2147483647; return a + (b-a)*seed/2147483647; };              // a fir like the ones in the forest: uneven boughs with twigs
+    g.fillStyle = '#f00'; limb(0,14,.5,.6,60,1.6,-.4,150,3,0,268,5);
+    const tuft = (x,y,l,a) => { const c = Math.cos(a), s = Math.sin(a), b = l*.30; g.beginPath(); g.moveTo(x - s*b,y + c*b); g.quadraticCurveTo(x + c*l*.5 - s*b,y + s*l*.5 + c*b,x + c*l,y + s*l); g.quadraticCurveTo(x + c*l*.4 + s*b,y + s*l*.4 - c*b,x + s*b,y - c*b); g.fill(); };
+    for (let y = 20; y < 264; y += 1.7 + y*.009) for (const side of [-1,1]) { const k = (y-14)/250, w = (2.5 + 68*Math.pow(k,.85))*any(.70,1.10), y0 = y + any(-3,3)*k, fall = any(.12,.50)*(.35 + k), size = 3.4 + 11*k;
+      for (let u = 0; u <= 1; u += 1.5/w) { const X = side*w*u, Y = y0 + w*fall*u*(1.35 - .75*u), out = side > 0 ? 0 : Math.PI, l = size*(1.12 - .72*u);                    // a bough: tufts of needles, hanging inside, reaching out at the tip
+        tuft(X,Y,l*any(.55,1.25),out + side*any(.25,1.45)); if (any(0,1) < .45) tuft(X,Y,l*any(.4,.85),out - side*any(.1,.75)); } }
+    g.fillStyle = '#f0f'; g.beginPath(); for (let i = 0; i < 10; i++) { const r = i%2 ? 3.1 : 8, a = -Math.PI/2 + i*Math.PI/5; g.lineTo(r*Math.cos(a),15 + r*Math.sin(a)); } g.fill(); });
+}
+// Halloween, in units of its own: the mansion on the shore (200 x 200), Death (60 x 120, at 220,0 here), and the dead tree with its
+// pumpkins (200 x 270, at 0,300). Red = where it is, green = how orange, blue = light inside
+function haunt(g) {
+  const {at,blob,limb,trace,shape,line} = pen(g), dark = '#f00', lit = '#fff'; let seed = 11; const any = (a,b) => { seed = (seed*16807)%2147483647; return a + (b-a)*seed/2147483647; };
+  const poly = (...p) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i],p[i+1]); g.fill(); }, roof = (l,ly,x,y,r,ry) => { g.beginPath(); g.moveTo(l,ly); g.quadraticCurveTo(x-(x-l)*.28,y+(ly-y)*.72,x,y); g.quadraticCurveTo(x+(r-x)*.28,y+(ry-y)*.72,r,ry); g.fill(); };
+  g.lineCap = g.lineJoin = 'round'; g.fillStyle = g.strokeStyle = dark;
+  const wing = (l,r,top,lean = 0) => poly(l+1,192,l+lean,top,r+lean,top,r-1,192), spire = (X,y,h) => { limb(X,y,.8,X,y-h,.25); };
+  shape(2,200,8,186,20,177,38,180,60,172,100,176,140,172,166,179,182,178,193,188,199,200);                                          // the crag it stands on
+  wing(18,48,126,-1); roof(11,130,28,98,49,128); spire(28,99,8); wing(56,130,92); roof(52,98,95,40,139,96); spire(95,42,12); wing(38,63,72,-1); roof(30,77,49,20,71,76); spire(49,22,11);
+  wing(120,146,54,2); roof(112,60,139,5,158,58); limb(138.5,8,1.1,142,-3,.3); wing(138,174,112,1); roof(140,117,161,80,183,115); spire(161,82,9);
+  poly(72,92,68,44,77,43,81,92); poly(66.5,45,66,41,79,40,79,44); poly(104,80,105,42,112,42,113,92); poly(103,43,103,39.5,114,39.5,114,43);                 // chimneys
+  roof(74,112,84,82,94,112); poly(77,122,77,110,91,110,91,122); roof(99,112,109,82,119,112); poly(102,122,102,110,116,110,116,122);                     // dormers
+  for (let i = 0; i < 6; i++) poly(62 + i*12,134,62 + i*12,129,68 + i*12,129,68 + i*12,134); poly(58,137,58,133,134,133,134,137);                         // a balcony
+  for (let i = 0; i < 11; i++) { const X = i < 4 ? 3 + i*4.5 : 174 + (i-4)*3.6, Y = i < 4 ? 190 - i*3 : 181 + (i-4)*2, l = any(-1,1); poly(X-.6,Y+6,X-.5+l,Y-6,X+l,Y-8,X+.5+l,Y-6,X+.6,Y+6); }
+  const pane = (x,y,w,h,turn) => at(x,y,1,turn,() => { g.fillStyle = lit; g.beginPath(); g.moveTo(-w,h); g.lineTo(-w,-h*.4); g.quadraticCurveTo(-w,-h,0,-h*1.15); g.quadraticCurveTo(w,-h,w,-h*.4); g.lineTo(w,h); g.fill(); g.strokeStyle = g.fillStyle = dark; g.lineWidth = 1; g.beginPath(); g.moveTo(0,-h*1.2); g.lineTo(0,h); g.moveTo(-w,-h*.1); g.lineTo(w,-h*.1); g.stroke(); });
+  pane(84,104,3,4.6,0); pane(109,104,3,4.6,0); pane(95,74,4,6.5,0); pane(78,149,4,7.5,0); pane(112,149,4,7.5,0); pane(50,90,3.6,6.5,-.02); pane(51,124,3.4,6,0); pane(135,76,3.8,7,.02); pane(135,108,3.6,6.5,.02); pane(160,132,3.8,6.5,0); pane(30,144,3.4,6,0);
+  g.fillStyle = lit; g.beginPath(); g.moveTo(90,172); g.lineTo(90,158); g.quadraticCurveTo(95,149,100,158); g.lineTo(100,172); g.fill(); g.fillStyle = dark; g.fillRect(94.6,150,.8,24);                       // the door
+
+  at(220,0,1,0,() => { at(5,20,.84,0,() => shape(30,6,24,10,21,20,20,32,13,42,11,62,8,88,3,112,12,116,22,113,32,118,42,113,52,115,48,90,46,64,45,44,39,33,38,20,36,10));                   // hooded, with a scythe
+    limb(39,60,4.4,47,66,3,53,64,2.2); line(1.7,55,10,53,60,51,117); g.beginPath(); g.moveTo(56,10); g.quadraticCurveTo(30,-4,3,24); g.quadraticCurveTo(30,6,55,16); g.fill(); g.fillStyle = lit; blob(27.3,37,.9); blob(32.9,37,.9); g.fillStyle = dark; });
+
+  seed = 11; for (let i = 0; i < 30; i++) any(0,1); at(0,300,1,0,() => { limb(88,272,13,101,244,8,99,212,7,107,178,6,97,140,5,104,104,3.4,96,70,2,101,36,.4); limb(100,250,7,122,268,4,136,274,2); limb(98,252,6,74,266,4,62,274,2);
+    const grow = (x,y,a,l,r,n) => { const mid = a + any(-.55,.55), X = x + l*.5*Math.cos(mid), Y = y + l*.5*Math.sin(mid), Z = X + l*.5*Math.cos(a), W = Y + l*.5*Math.sin(a); limb(x,y,r,X,Y,r*.8,Z,W,n ? r*.55 : .2); if (!n) return;
+      grow(Z,W,a + any(-.75,-.2),l*any(.55,.8),r*.55,n-1); grow(Z,W,a + any(.2,.8),l*any(.5,.75),r*.5,n-1); if (any(0,1) < .7) grow(X,Y,a + (any(0,1) < .5 ? -1 : 1)*any(.7,1.2),l*any(.35,.55),r*.4,Math.max(0,n-2)); };
+    grow(102,192,-2.6,31,4.8,4); grow(103,166,-.45,42,4.6,4); grow(99,140,-2.35,36,3.6,3); grow(103,112,-.75,34,2.8,3); grow(100,84,-2.1,24,1.8,2); grow(99,60,-1.1,18,1.2,2);
+    shape(150,137,146,132,147,127,151,125.5,155,126,152,128.5,157,131,163,137,170,144,161,142,154,141);                                                               // a crow waits
+    // A pumpkin 35 units wide: a round, ribbed body, a crooked stem, and a face cut through its thick wall, with the candle behind it
+    const pumpkin = (x,y,r,turn,face) => at(x,y,r/17.5,turn*.10,() => { const s = 6, c = document.createElement('canvas'), W = c.width = 40*s, H = c.height = 34*s, k = c.getContext('2d'), d = k.createImageData(W,H);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = (i/s - 20)/17.5, v = (j/s - 17)/13.8, l = Math.asin(Math.max(-1,Math.min(1,u/Math.sqrt(Math.max(.02,1-v*v)))))*4.6 + turn, rib = Math.pow(Math.abs(Math.cos(l)),.55), end = 1 - .075*(1-rib) - (v < 0 ? .13*Math.exp(-u*u*14) : .05*Math.exp(-u*u*9)), q = Math.hypot(u,v)/end;
+        const z = Math.sqrt(Math.max(0,1-q*q)), light = Math.max(0,u*.30 - v*.42 + z*.78 + .10*Math.sin(l*2)), n = (j*W + i)*4; d.data[n] = 255; d.data[n+1] = Math.min(255,(16 + 225*light*(.22 + .78*rib))*(1 - .40*Math.max(0,v)) + any(-7,7)); d.data[n+3] = 255*Math.max(0,Math.min(1,(1-q)*60)); }
+      k.putImageData(d,0,0); g.drawImage(c,-20,-17,40,34);
+      g.fillStyle = 'rgb(255,34,0)'; limb(-1.5,-10,3.4,-.6,-13,2,1.5,-17,1.6,5,-20,1.9); g.fillStyle = 'rgb(255,88,0)'; limb(-.4,-10.5,1,.6,-13.5,.6,2.6,-17,.5,5.2,-20.3,.8); g.strokeStyle = 'rgb(255,60,0)'; line(.55,1,-12,6,-14.5,10,-12.5,9.5,-9.8,7.4,-10.6,8.6,-13,13,-12.4,16,-9);
+      const cut = f => { g.beginPath(); face(g); f(); }; g.save(); g.globalCompositeOperation = 'lighter'; g.filter = `blur(${r*.42}px)`; cut(() => { g.fillStyle = 'rgb(0,150,0)'; g.fill(); }); g.restore();                         // the wall glows around the holes
+      g.save(); cut(() => { g.fillStyle = 'rgb(255,255,105)'; g.fill(); g.clip(); }); g.translate(-.55,-.75); const f = g.createRadialGradient(0,8,1,0,8,18); f.addColorStop(0,'rgb(255,255,255)'); f.addColorStop(1,'rgb(255,255,190)'); cut(() => { g.fillStyle = f; g.fill(); }); g.restore(); g.fillStyle = g.strokeStyle = dark; });
+    const path = (g,...p) => { g.moveTo(p[0],p[1]); for (let i = 2; i < p.length; i += 4) g.quadraticCurveTo(p[i],p[i+1],p[i+2],p[i+3]); g.closePath(); }, jag = (g,...p) => { for (let i = 0; i < p.length; i += 2) i ? g.lineTo(p[i],p[i+1]) : g.moveTo(p[0],p[1]); g.closePath(); };
+    const wicked = g => { path(g,-11.5,-7.2,-7,-4.6,-2.2,-2.4,-3.2,1.2,-7,.6,-11,-.4,-11.5,-7.2); path(g,11.5,-7.2,11,-.4,7,.6,3.2,1.2,2.2,-2.4,7,-4.6,11.5,-7.2); jag(g,0,-.6,1.7,2.8,.5,2.3,-.5,2.3,-1.7,2.8);
+      jag(g,-13.4,1.6,-10.6,4.4,-9.2,3.6,-7.8,6,-5.8,4.6,-4,7,-1.8,5.4,0,7.4,1.8,5.4,4,7,5.8,4.6,7.8,6,9.2,3.6,10.6,4.4,13.4,1.6,11.8,6.6,9.4,9,8.4,7.4,6.6,10.4,4.6,8.8,2.6,11.4,.4,9.6,-2,11.4,-4.2,8.8,-6.4,10.4,-8,7.6,-9.6,9,-11.8,6.6); };
+    const scared = g => { path(g,-9.4,-3.4,-8.8,-7.6,-5.8,-7,-2.8,-6.2,-3.4,-2.6,-4.2,.6,-7,.2,-9.6,-.4,-9.4,-3.4); path(g,9.6,-4,9,-8.2,6,-7.6,3,-6.8,3.4,-3.2,4,.2,7,-.2,9.8,-.8,9.6,-4); jag(g,-.2,-.4,1.2,2,-1.5,2);
+      path(g,-5.4,7.4,-5.6,3.6,-2.6,3.6,-2.2,5.6,-1.8,5.6,-.8,5.6,-.6,3.4,4.8,3.2,5.4,7,5.2,10.8,2.6,11,2.2,9.2,1.4,9.2,.4,9.2,.2,11.2,-5,11.4,-5.4,7.4); };
+    const sly = g => { path(g,-11.6,-3.4,-7.4,-6.6,-2.4,-1.4,-7,.4,-11.6,-3.4); path(g,11.6,-5.2,7,-7.6,2.4,-1.8,7.6,-.6,11.6,-5.2); jag(g,.2,.4,1.4,2.8,-1.2,2.8);
+      path(g,-10,4.8,-6,7,-3,6.8,-2.6,8.4,-1.9,8.4,-1.1,8.4,-.8,6.6,6,6.4,12.4,.2,11.4,7.6,5.2,10,4.6,8.4,3.8,8.6,3,8.8,2.9,10.4,-5.6,11.8,-10,4.8); };
+    pumpkin(21,249,15.5,.5,scared); pumpkin(56,245.5,21.5,-.2,wicked); pumpkin(154,250,16,.9,sly); g.fillStyle = dark; poly(4,272,8,262.5,24,260.5,38,263,48,262,60,263.5,72,261.5,80,263,86,272); poly(136,272,142,262.5,154,264,166,262,172,272);
+    for (let i = 0; i < 44; i++) { const X = i < 28 ? any(4,86) : any(136,174), l = any(2,8), b = any(-2,2); poly(X-.5,265,X+b,264-l,X+.5,265); } });
+}
+function drawSprite(art) {
+  const c = document.createElement('canvas'), g = c.getContext('2d'), made = gl.createTexture(); c.width = 1600; c.height = 2280; g.fillRect(0,0,1600,2280); g.fillStyle = g.strokeStyle = '#fff'; g.scale(4,4); art(g);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D,made); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,gl.RGB,gl.UNSIGNED_BYTE,c); gl.generateMipmap(gl.TEXTURE_2D); filter(gl.LINEAR_MIPMAP_LINEAR); return made;
+}
+
+// The real sky for Space: the Milky Way (NASA) and the 9000 stars and five planets the eye can see, where they are right now. sky.js has the
+// data. It is drawn into a texture of its own every two seconds, which is a movement of less than a pixel; the scene then just shows that.
+// The view turns, slowly, to where the Milky Way stands best. place = latitude, longitude, by default Peyto Lake; the time comes from the computer.
+let place = [51.72,-116.51], heavens = null, facing = null; const rad = Math.PI/180, wide = 1.42, SkyTall = .65, Horizon = .60, Tilt = 24;   // wide = radians per picture height
+const dot3 = (a,b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2], sphere = (ra,dec) => [Math.cos(dec)*Math.cos(ra),Math.cos(dec)*Math.sin(ra),Math.sin(dec)];
+function around() {                                                                            // north, east and up at this place and minute, among the stars
+  const days = Date.now()/864e5 + 2440587.5 - 2451545, L = (280.46061837 + 360.98564736629*days + place[1])*rad, f = place[0]*rad;
+  return {days,n:[-Math.sin(f)*Math.cos(L),-Math.sin(f)*Math.sin(L),Math.cos(f)],e:[-Math.sin(L),Math.cos(L),0],u:sphere(L,f)}; }
+function view(s,az) { const c = Math.cos(az), i = Math.sin(az), ct = Math.cos(Tilt*rad), st = Math.sin(Tilt*rad), flat = s.n.map((v,k) => v*c + s.e[k]*i);
+  return {right:s.n.map((v,k) => -v*i + s.e[k]*c),up:flat.map((v,k) => -v*st + s.u[k]*ct),ahead:flat.map((v,k) => v*ct + s.u[k]*st)}; }
+const Band = [...Array(72)].map((_,i) => { const l = i*5*rad, c = Math.cos(l), s = Math.sin(l), d = Math.abs(((i*5+180)%360)-180);          // along the Milky Way; brightest toward its center
+  return {at:[-.0548756*c + .4941094*s,-.8734371*c - .4448296*s,-.4838350*c + .7469822*s],glow:.45 + 1.6*Math.exp(-d*d/2200) + .25*Math.exp(-(d-75)*(d-75)/900) + (i >= 38 && i <= 46 ? .75 : 0)}; });
+function best(s) { const score = az => { const v = view(s,az); let sum = 0; for (const b of Band) { const z = dot3(b.at,v.ahead); if (z < 0) continue; const x = 2*dot3(b.at,v.right)/(1+z)/wide, y = 2*dot3(b.at,v.up)/(1+z)/wide + Tilt*rad/wide; if (Math.abs(x) < .27 && y > .08 && y < .58) sum += b.glow*(1.2-Math.abs(x)*4); } return sum; };
+  let to = 0, top = -1; for (let a = 0; a < 360; a += 3) { const q = score(a*rad); if (q > top) { top = q; to = a*rad; } } return facing === null || top > score(facing.to)*1.3 + .3 ? to : facing.to; }
+// Mercury, Venus, Mars, Jupiter, Saturn: orbit in the year 2000 and change per century (JPL, good to a few arc minutes), then brightness and color
+const Orbits = [[.38709927,.20563593,7.00497902,252.2503235,77.45779628,48.33076593,149472.67411175,.16047689,-.12534081,-.2,40],[.72333566,.00677672,3.39467605,181.9790995,131.60246718,76.67984255,58517.81538729,.00268329,-.27769418,-4.2,32],
+  [1.52371034,.0933941,1.84969142,-4.55343205,-23.94362959,49.55953891,19140.30268499,.44441088,-.29257343,-.3,60],[5.202887,.04838624,1.30439695,34.39644051,14.72847983,100.47390909,3034.74612775,.21252668,.20469106,-2.4,40],[9.53667594,.05386179,2.48599187,49.95424423,92.59887831,113.66242448,1222.49362201,-.41897216,-.28867794,.6,44]];
+function helio(o,T) { const [a,e,i0,L0,p0,n0,dL,dp,dn] = o, i = i0*rad, w = (p0+dp*T)*rad, n = (n0+dn*T)*rad, M = (L0+dL*T)*rad - w; let E = M; for (let k = 0; k < 8; k++) E = M + e*Math.sin(E);
+  const x = a*(Math.cos(E)-e), y = a*Math.sqrt(1-e*e)*Math.sin(E), c = Math.cos(w-n), s = Math.sin(w-n), X = x*c - y*s, Y = x*s + y*c; return [X*Math.cos(n) - Y*Math.cos(i)*Math.sin(n),X*Math.sin(n) + Y*Math.cos(i)*Math.cos(n),Y*Math.sin(i)]; }
+function planets(days) { const T = days/36525, us = helio([1.00000261,.01671123,-.00001531,100.46457166,102.93768193,0,35999.37244981,.32327364,0],T), t = 23.43928*rad;
+  return Orbits.flatMap(o => { const h = helio(o,T).map((v,k) => v-us[k]), r = Math.hypot(...h), [x,y,z] = h.map(v => v/r); return [x,y*Math.cos(t)-z*Math.sin(t),y*Math.sin(t)+z*Math.cos(t),o[9],o[10]]; }); }
+function sky(map,stars) { const img = new Image(); img.onload = () => {
+  const make = (v,f) => { const p = gl.createProgram(); for (const [k,s] of [[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]) { const x = gl.createShader(k); gl.shaderSource(x,'#version 300 es\nprecision highp float; uniform vec3 right, up, ahead; uniform vec4 area; uniform float wide, px; uniform sampler2D map;\n' + s); gl.compileShader(x); if (!gl.getShaderParameter(x,gl.COMPILE_STATUS)) console.error('sky',gl.getShaderInfoLog(x)); gl.attachShader(p,x); } gl.bindAttribLocation(p,0,'star'); gl.bindAttribLocation(p,1,'kind'); gl.linkProgram(p); return p; };
+  // area: middle of the view and half its size, in picture heights. The projection keeps the shapes of the constellations
+  const glow = make('out vec2 s; void main(){ s = vec2(gl_VertexID == 1 ? 3. : -1.,gl_VertexID == 2 ? 3. : -1.); gl_Position = vec4(s,0,1); }',
+    `in vec2 s; out vec4 o; void main(){ vec2 q = (area.xy + s*area.zw)*wide; float r = dot(q,q)/4.; vec3 d = (right*q.x + up*q.y + ahead*(1.-r))/(1.+r);
+      float ra = atan(d.y,d.x)/6.2831853; vec2 at = vec2(fract(.5-ra),.5 - asin(clamp(d.z,-1.,1.))/3.14159265); vec2 e = vec2(.7/6144.,.7/3072.); vec3 c = textureLod(map,at+e,0.).rgb + textureLod(map,at-e,0.).rgb + textureLod(map,at+vec2(e.x,-e.y),0.).rgb + textureLod(map,at-vec2(e.x,-e.y),0.).rgb;
+      c *= .25; float l = dot(c,vec3(.3,.6,.1)); o = vec4(c*smoothstep(.10,.62,l)*1.35,0); }`);
+  const dots = make(`in vec3 star; in vec2 kind; out vec3 c; out float size; void main(){ float z = dot(star,ahead); vec2 q = 2.*vec2(dot(star,right),dot(star,up))/(1.+z)/wide; gl_Position = z < -.2 ? vec4(9,9,9,1) : vec4((q-area.xy)/area.zw,0,1);
+      float m = kind.x, light = pow(10.,-.4*(m-2.)); size = (1.15 + 1.25*pow(light,.30))*px; gl_PointSize = size*7.; float k = kind.y/10.;
+      c = mix(vec3(.62,.73,1.),mix(vec3(1.,.97,.92),vec3(1.,.70,.45),clamp((k-3.5)/2.5,0.,1.)),smoothstep(1.,4.5,k))*min(2.2,.34 + .85*pow(light,.45)); }`,
+    'in vec3 c; in float size; out vec4 o; void main(){ vec2 q = (gl_PointCoord-.5)*7.; float r = dot(q,q), a = exp(-r*1.7) + .11*exp(-r*.33)*smoothstep(12.,3.,r); o = vec4(c*a,min(1.,a)); }');
+  const b = Uint8Array.from(atob(stars),x => x.charCodeAt(0)), raw = new Int16Array(b.buffer), count = raw.length/5, data = new Float32Array((count+5)*5); for (let i = 0; i < raw.length; i++) data[i] = raw[i]/(i%5 < 3 ? 32767 : i%5 == 3 ? 100 : 1);
+  const buffer = gl.createBuffer(), vao = gl.createVertexArray(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER,buffer); gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,3,gl.FLOAT,false,20,0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1,2,gl.FLOAT,false,20,12); gl.bindVertexArray(null);
+  const texture = () => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,t); return t; }, source = texture(); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,gl.RGB,gl.UNSIGNED_BYTE,img); filter(gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+  heavens = {glow,dots,vao,buffer,count,source,target:texture(),frame:gl.createFramebuffer(),empty:gl.createVertexArray(),w:0,h:0,at:-9,since:clock}; }; img.src = map; }
+function drawSky(w,h,dt) {
+  const H = heavens; if (!H) return 0; const k = .55/ground.sun[1], W = w/h*k, s = around(), to = best(s); if (!facing) facing = {az:to,to}; facing.to = to;
+  const turn_ = Math.atan2(Math.sin(to-facing.az),Math.cos(to-facing.az)), moving = Math.abs(turn_) > .0005; if (moving) facing.az += Math.sign(turn_)*Math.min(Math.abs(turn_),dt*.006);   // about 20 degrees a minute
+  if (moving || clock-H.at > 2 || clock < H.at || H.forW != w || H.forH != h) {
+    if (H.forW != w || H.forH != h) { H.forW = w; H.forH = h; H.w = w; H.h = Math.round(h*SkyTall/k); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,H.target); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,H.w,H.h,0,gl.RGBA,gl.UNSIGNED_BYTE,null); filter(gl.LINEAR);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,H.frame); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,H.target,0); }
+    H.at = clock; const v = view(s,facing.az), center = Horizon - Tilt*rad/wide, px = h/1500;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,H.frame); gl.viewport(0,0,H.w,H.h); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,H.source);
+    const set = p => { gl.useProgram(p); for (const k of ['right','up','ahead']) gl.uniform3f(gl.getUniformLocation(p,k),...v[k]); gl.uniform4f(gl.getUniformLocation(p,'area'),(.5-ground.sun[0])*W,center - SkyTall/2,W/2,SkyTall/2); gl.uniform1f(gl.getUniformLocation(p,'wide'),wide); gl.uniform1f(gl.getUniformLocation(p,'px'),px); gl.uniform1i(gl.getUniformLocation(p,'map'),3); };
+    gl.disable(gl.BLEND); gl.bindVertexArray(H.empty); set(H.glow); gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindVertexArray(H.vao); gl.bindBuffer(gl.ARRAY_BUFFER,H.buffer); gl.bufferSubData(gl.ARRAY_BUFFER,H.count*20,new Float32Array(planets(s.days))); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); set(H.dots); gl.drawArrays(gl.POINTS,0,H.count+5); gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,w,h); }
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,H.target); return Math.min(1,(clock-H.since)/2);
+}
+
+const lut = new Uint8Array(2048);                                                             // 256 colors for the land, 256 for the sky
+function turn(c,a) { if (!a) return c; const k = Math.cos(a), s = Math.sin(a)/Math.sqrt(3), m = (1-k)/3, [r,g,b] = c; return [r*(k+m)+g*(m-s)+b*(m+s), r*(m+s)+g*(k+m)+b*(m-s), r*(m-s)+g*(m+s)+b*(k+m)]; }
+function paint(dt) {                                                                          // the colors; only when they change
+  if (!to || (fade >= 1 && !cycle && lutAt >= 0) || (fade >= 1 && cycle && clock-lutAt < 0.1 && lutAt >= 0)) return;
+  if (fade < 1) { fade = Math.min(1,fade + dt/2.5); const e = fade*fade*(3-2*fade); now = to.map((c,i) => c.map((v,j) => from[i][j] + (v-from[i][j])*e)); }
+  lutAt = clock; const a = cycle > 0 ? 2*Math.PI*clock/cycle : cycle < 0 ? .75*Math.sin(2*Math.PI*clock/cycle) : 0, P = now.map(c => turn(c,a));
+  for (let i = 0; i < 512; i++) { const x = i%256/255*5, n = Math.min(4,Math.floor(x)), f = x-n, k = n + (i > 255 ? 6 : 0); for (let j = 0; j < 3; j++) lut[i*4+j] = Math.max(0,Math.min(255,Math.round(P[k][j] + (P[k+1][j]-P[k][j])*f))); lut[i*4+3] = 255; }
+  gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,2,0,gl.RGBA,gl.UNSIGNED_BYTE,lut);
+}
+function setPalette(text) {
+  const parts = String(text).split('/').map(s => s.trim()), name = (parts.find(s => s.startsWith('scene:')) || 'scene:day').slice(6), [land,sky] = parts.filter(s => !s.startsWith('scene:')).map(s => s.split(/[\s,]+/));
+  const c = land.slice(0,6).concat((sky || land).slice(0,6)).map(h => { h = h.replace('#',''); return [0,2,4].map(i => parseInt(h.substr(i,2),16)); });
+  if (c.length < 12 || c.some(v => v.some(isNaN))) return;
+  const next_ = name in Scenes ? name : 'day';
+  before = scene; scene = next_; if (!now) before = scene;
+  from = now || c; to = c; fade = now ? 0 : 1; now = from; cycle = +land[6] || 0; lutAt = -1; if (!ready) { ready = true; next(); }
+}
+// Halloween's bats: five hunt on their own, darting about; every 26 seconds a swarm pours out of the mansion and flies past us
+const part = v => v - Math.floor(v), chance = (x,y) => { let a = part(x*123.34), b = part(y*456.21); const d = a*(a+45.32) + b*(b+45.32); return part((a+d)*(b+d)); }, bat = new Float32Array(56), strips = new Int32Array(64);
+function fly(i,t,X,W) { const {sin,cos,min} = Math, h = chance(i,2.2), g = chance(i,6.4), a = i*2.4;
+  if (i < 5) { const T = t*(1 + .35*h) + i*31; return [X + W*.5 + W*.40*(sin(T*.43 + a) + .42*sin(T*1.13 + a*2) + .10*sin(T*3.7 + a)),.24 + .05*g + .12*(sin(T*.71 + a*3) + .55*sin(T*1.9 + a) + .22*sin(T*4.9 + i)),.012 + .013*g + .004*sin(T*.6)]; }
+  const n = Math.floor(t/26), f = t - n*26 - 2 - (i-5)*.21 - .3*h, way = -2.85 + 2.1*part(g + n*.37); if (f < 0 || f > 7.5) return [-9,-9,.001];
+  const x = cos(way), y = sin(way)*.55, go = .11*f + .040*f*f, off = (.055*sin(f*2.7 + a) + .022*sin(f*6.1 + a*2))*min(1,f);
+  return [X + W*Home[0] + x*go - y*off,(Home[1] - Home[2]*.45)*.55/ground.sun[1] + y*go + x*off + .014*sin(f*9 + i),(.004 + .0050*f + .0006*f*f)*(.75 + .5*h)*min(1,f*2)]; }
+function flock(t,X,W) { strips.fill(0); for (let i = 0; i < 14; i++) { const [x,y,s] = fly(i,t,X,W), lean = Math.max(-.65,Math.min(.65,(fly(i,t + .06,X,W)[0]-x)/.06*1.3)); bat.set([x,y,s*Math.cos(lean),s*Math.sin(lean)],i*4);     // they lean into their turns
+    const at = v => Math.floor((v-X)/W*64); for (let k = Math.max(0,at(x - s*1.2)); k <= Math.min(63,at(x + s*1.2)); k++) strips[k] |= 1 << i; } return {bat,strips}; }
+// Fireworks: every spark is a row of 48 points along the way it came. Kinds: 0 round with a heart of another color, 1 golden willow, 2 ring around a ball, 3 crackling, 4 palm
+const Sparks = [150,120,130,150,16], Life = [2.4,4.2,2.4,3.0,3.0], Tones = [[1,.13,.10],[1,.58,.16],[.16,1,.32],[.18,.40,1],[.66,.22,1],[1,.26,.55],[.20,.90,.95],[1,.86,.66]], flash = new Float32Array(4);
+let fire = null;
+function drawFire(w,h,t) {
+  const K = .55/ground.sun[1], W = w/h*K, left = .92*K - W/2;
+  if (!fire) { const prog = gl.createProgram(); for (const [k,s] of [[gl.VERTEX_SHADER,`uniform vec4 shell; uniform vec3 one, two, kind; uniform vec2 area; uniform float px, t; out vec3 c;
+    float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+    vec2 way(vec3 d, float T, float R, float k, float g){ return d.xy*R*(1. + .16*d.z)*(1.-exp(-k*T)) + vec2(0.,g*T*T/(1. + .35*T)); }
+    void main(){ int i = gl_VertexID/48, j = gl_VertexID%48; float id = float(i), s = float(j)/48., age = shell.z, h = hash(vec2(id + 1.,kind.y*91.)), g = hash(vec2(kind.y*37.,id + 7.)), size = .0030, light = 0.; vec2 P = shell.xy; c = one;
+      if (age < 0.) { float T = age - s*.45, up = -T/1.4;                                                                        // the rocket, shedding a few sparks
+        if (i < 6 && T > -1.4) { P += vec2(.05*(kind.y-.5)*up + (h-.5)*.012*s*float(min(i,1)),up*up*(.62-shell.y) + (i > 0 ? s*s*.02*g : 0.)); light = (i == 0 ? .9 : .35*step(.4,hash(vec2(id*48. + float(j),floor(t*20.)))))*(1.-s)*smoothstep(0.,-.12,age); size = .0026; c = vec3(1.,.66,.30); } }
+      else if (id >= kind.z) { if (j == 0) { P += (vec2(h,g)-.5)*shell.w*1.3 + vec2(.012*age,.004*age); light = .055*exp(-age*.8)*smoothstep(0.,.3,age); size = shell.w*(1.1 + .25*age); c = mix(one,vec3(.6,.55,.7),.5); } }   // smoke, lit by them
+      else { float z = 1.-2.*(id+.5)/kind.z, a = id*2.39996 + kind.y*6.28, r = sqrt(1.-z*z), R = shell.w*(.88 + .24*h), k = 2.3, fall = .022, span = .22, life = 2.4; vec3 d = vec3(r*cos(a),r*sin(a),z);
+        if (kind.x < .5) { if (i%3 == 0) { R *= .52; c = two; } }
+        else if (kind.x < 1.5) { k = 1.5; fall = .036; span = 1.05; life = 4.2; }
+        else if (kind.x < 2.5) { if (i%2 == 0) { float b = id/kind.z*6.28319, e = (kind.y-.5)*1.6; vec2 q = vec2(cos(b),sin(b)*.34); d = vec3(q.x*cos(e) - q.y*sin(e),q.x*sin(e) + q.y*cos(e),sin(b)); R = shell.w*1.12; c = two; } else R *= .55; }
+        else if (kind.x < 3.5) { span = .38; life = 3.; }
+        else { d = normalize(vec3(cos(a),sin(a)*.8 - .25,z*.6)); R = shell.w*(1. + .3*h); k = 1.7; fall = .040; span = .95; life = 3.; size = .0052; }
+        life *= .82 + .3*g; span = min(span,age*.96); float T = age - s*span; if (T > 0. && age < life) { vec2 to = way(d,T,R,k,fall); P += to; float gap = length(to - way(d,max(0.,T - span/48.),R,k,fall))/size;
+          light = (j == 0 ? 1. : pow(1.-s,1.4)*clamp(gap*1.5,.05,.75))*smoothstep(life,life*.45,age)*(.72 + .28*d.z);
+          if (kind.x > .5 && kind.x < 1.5) light *= .55 + .75*step(.45,hash(vec2(id + float(j)*3.,floor(t*14.))));                                    // the willow glitters
+          if (kind.x > 2.5 && kind.x < 3.5 && age > life*.42) { c = vec3(1.,.93,.80); light *= 2.6*step(.72,hash(vec2(id,floor(t*17.)))); }             // crackle
+          c = mix(c,vec3(1.,.96,.88),max(exp(-age*4.5),j == 0 ? .35 : 0.)); size *= 1.-.45*s; } }
+      c *= light; gl_Position = light <= .003 ? vec4(9.,9.,9.,1.) : vec4((P.x - area.x)/area.y*2.-1.,1.-2.*P.y/.65,0.,1.); gl_PointSize = max(2.,size*px*2.); }`],
+    [gl.FRAGMENT_SHADER,'in vec3 c; out vec4 o; void main(){ vec2 q = gl_PointCoord*2.-1.; float r = dot(q,q); if (r > 1.) discard; o = vec4(c*(exp(-r*3.6)-.027),1.); }']]) { const s_ = gl.createShader(k); gl.shaderSource(s_,'#version 300 es\nprecision highp float;\n' + s); gl.compileShader(s_); if (!gl.getShaderParameter(s_,gl.COMPILE_STATUS)) console.error('sparks',gl.getShaderInfoLog(s_)); gl.attachShader(prog,s_); }
+    gl.linkProgram(prog); const at = n => gl.getUniformLocation(prog,n); fire = {prog,texture:gl.createTexture(),frame:gl.createFramebuffer(),w:0,h:0,u:Object.fromEntries(['shell','one','two','kind','area','px','t'].map(n => [n,at(n)]))}; }
+  const F = fire; gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,F.texture);
+  if (F.w != w || F.h != h) { F.w = w; F.h = h; F.H = Math.round(h*.65/K); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,F.H,0,gl.RGBA,gl.UNSIGNED_BYTE,null); filter(gl.LINEAR_MIPMAP_LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER,F.frame); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,F.texture,0); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,F.frame); gl.viewport(0,0,w,F.H); gl.clearColor(0,0,0,1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
+  gl.useProgram(F.prog); gl.uniform2f(F.u.area,left,W); gl.uniform1f(F.u.px,h/K); gl.uniform1f(F.u.t,t % 60); flash.fill(0); let sum = 0;
+  const shoot = (age,n,x,finale) => { if (age < -1.4) return; const a = chance(n + 1.7,2.3), b = chance(n + 4.1,6.6), c = chance(n + 8.8,3.9), d = chance(n + 5.5,9.2); let kind = finale ? [1,0,3,1,4,0,1,3][n%8] : [0,1,2,3,4,0,3][Math.floor(c*7)]; if (age > Life[kind]*1.15 + 1.5) return;
+    const size = (kind == 1 ? .175 : kind == 4 ? .16 : .15)*(.82 + .36*b)*(tall ? .92 : 1.24), y = size*1.02 + .015 + .07*d + (!tall && x > .40 && x < .68 ? .07*b : 0), i = Math.floor(a*8)%8, one = kind == 1 || kind == 4 ? Tones[1] : Tones[i], two = Tones[(i + 2 + Math.floor(d*4))%8], X = left + W*x;
+    gl.uniform4f(F.u.shell,X,y,age,size); gl.uniform3f(F.u.one,...one); gl.uniform3f(F.u.two,...two); gl.uniform3f(F.u.kind,kind,a,Sparks[kind]); gl.drawArrays(gl.POINTS,0,(Sparks[kind] + 6)*48);
+    if (age > 0) { const l = 1.25*Math.exp(-age*2.6) + .22*Math.max(0,1-age/Life[kind]); for (let k = 0; k < 3; k++) flash[k] += l*one[k]; flash[3] += l*X; sum += l; } };
+  const s = t/2; for (let k = 0; k < 5; k++) { const n = Math.floor(s) - k + 1, start = n*2 + .7*chance(n,1.4), beat = ((n%24)+24)%24; if (beat < 20) shoot(t - start - 1.4,n,(tall ? (n%2 ? .10 : .54) + .36*chance(n + 2.9,7.1) : n%2 ? .42 + .24*chance(n + 2.9,7.1) : (n%4 ? .72 : .08) + .20*chance(n + 2.9,7.1)),false); }   // one about every 2 seconds; on a wide screen every other one over the valley, where the lake mirrors it
+  const big = Math.floor(t/48), f = t - big*48; for (const [b,e] of [[big,f],[big-1,f+48]]) for (let k = 0; k < 9; k++) shoot(e - 40.5 - k*.42 - (k > 6 ? .5 : 0) - 1.4,b*8 + k + 800,k < 7 ? .10 + .8*((k*3)%7)/6 : k == 7 ? (tall ? .30 : .46) : tall ? .70 : .60,true);                 // the finale
+  flash[3] = sum > 0 ? flash[3]/sum : 0; gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,w,h); gl.generateMipmap(gl.TEXTURE_2D); return flash;
+}
+// A meteor shower: they all come from one point above the picture, so they spread out as they fall. Every 24 seconds one is a fireball that breaks up and leaves smoke
+const heads = new Float32Array(40), looks = new Float32Array(40), flare = new Float32Array(3);
+function shower(t,X,W) { strips.fill(0); looks.fill(0); flare.fill(0); const from = [X + W*.5 + (tall ? .30 : .62),-.42];
+  const put = (k,x,y,dx,dy,len,wide,light,kind) => { heads.set([x,y,dx,dy],k*4); looks.set([len,wide,light,kind],k*4); if (light < .004) return; const at = v => Math.floor((v-X)/W*64), end = x - dx*len;
+    for (let i = Math.max(0,at(Math.min(x,end) - .12)); i <= Math.min(63,at(Math.max(x,end) + .12)); i++) strips[i] |= 1 << k; };
+  const path = (mx,my) => { const dx = mx-from[0], dy = my-from[1], d = Math.hypot(dx,dy); return [dx/d,dy/d,d]; };
+  for (let i = 0; i < 6; i++) { const every = 7 + i*2.3, T = t/every + i*.37, n = Math.floor(T), g = chance(n + 1.3,i + 2.7), h = chance(i + 5.1,n + 3.9), long = .45 + .5*h, f = ((T-n)*every - g*1.5)/long; if (f < 0 || f > 1) continue;
+    const mx = X + W*(.04 + .92*chance(n + 7.7,i + 1.1)), my = .05 + .33*g, [dx,dy,d] = path(mx,my), go = (.10 + .22*h)*(.5 + d*.6), at = (f-.5)*go;
+    put(i,mx + dx*at,my + dy*at,dx,dy,.02 + go*.75*Math.min(1,f*2),.0009 + .0010*h*h,(.35 + .65*h)*Math.min(1,f*5)*Math.min(1,(1-f)*4),0); }
+  const n = Math.floor(t/24), s = t - n*24 - 5, long = 2.5, g = chance(n + 2.2,8.3), go = tall ? .62 : 1.05, mx = X + W*(.42 + .2*g), my = .20 + .05*g, [dx,dy] = path(mx,my), spot = f => [mx + dx*go*(f-.5),my + dy*go*(f-.5)];
+  if (s > 0 && s < 9) { const f = s/long;
+    if (f < 1) { const [x,y] = spot(f), burst = Math.exp(-Math.pow((f-.62)*13,2)), light = Math.min(1,f*3)*Math.min(1,(1-f)*3.5)*(.80 + .12*Math.sin(t*31) + .08*Math.sin(t*47)) + .7*burst; put(6,x,y,dx,dy,.03 + go*.62*Math.min(1,f*1.6),.0030 + .0016*burst,light,1); flare.set([x,y,light]); }
+    for (let k = 0; k < 2; k++) { const e = (s/long - .62)/(.42 + .1*k); if (e < 0 || e > 1) continue; const [x,y] = spot(.62 + e*(.26 - .07*k)), a = (k ? 1 : -1)*(.10 + .05*k), ux = dx*Math.cos(a) - dy*Math.sin(a), uy = dx*Math.sin(a) + dy*Math.cos(a), off = (k ? 1 : -1)*.030*e; put(7+k,x - uy*off,y + ux*off,ux,uy,.02 + .11*e,.0014,(1-e)*.9,1); }
+    const [x,y] = spot(Math.min(.95,f)); put(9,x,y,dx,dy,go*Math.min(.95,f) + .001,Math.min(1.6,s/4),.42*Math.min(1,s)*Math.exp(-Math.max(0,s-1.5)*.42)*Math.min(1,(9-s)),2); } }
+// Snow in four depths, one point per flake: how many fit in the height of the screen, speed, how many of those there are, strength, how much they move with the view
+let snow = null;
+function drawSnow(w,h,t,camX,camY,alpha) {
+  if (!snow) { const prog = gl.createProgram(); for (const [k,s] of [[gl.VERTEX_SHADER,`uniform vec4 kind; uniform vec4 view; uniform vec2 cam; out float light; out float soft; uint seed; float next(){ seed = seed*747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed)*277803737u; return float((w >> 22u) ^ w)/4294967296.; }
+    void main(){ seed = uint(gl_VertexID)*7919u + uint(kind.x)*104729u; next(); float n = kind.x, a = next(), b = next(), c = next(), h = next(), A = view.x/view.y, r = (.05 + .05*h)/n;
+      vec2 P = vec2(a*(A + .1) - .05 + .12/n*sin(view.z*(.5 + h*.6) + h*40.),fract(b + view.z*kind.y*(.7 + .6*c)/n/1.1)*1.1 - .05) - cam*kind.w; float px = 1.5/view.y;
+      gl_Position = vec4(P.x/A*2.-1.,1.-P.y*2.,0.,1.); gl_PointSize = (r + px)*2.*view.y; soft = r*.2/(r + px); light = (.45 + .5*h)*kind.z*view.w; }`],
+    [gl.FRAGMENT_SHADER,'in float light, soft; out vec4 o; void main(){ o = vec4(.97,1.,.98,smoothstep(1.,soft,length(gl_PointCoord*2.-1.))*light); }']]) { const s_ = gl.createShader(k); gl.shaderSource(s_,'#version 300 es\nprecision highp float;\n' + s); gl.compileShader(s_); if (!gl.getShaderParameter(s_,gl.COMPILE_STATUS)) console.error('snow',gl.getShaderInfoLog(s_)); gl.attachShader(prog,s_); }
+    gl.linkProgram(prog); snow = {prog,kind:gl.getUniformLocation(prog,'kind'),view:gl.getUniformLocation(prog,'view'),cam:gl.getUniformLocation(prog,'cam')}; }
+  gl.useProgram(snow.prog); gl.uniform4f(snow.view,w,h,t,alpha); gl.uniform2f(snow.cam,camX,camY); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  for (const [n,speed,some,strong,move] of [[60,1.3,.36,.5,.5],[38,1.15,.45,.7,.9],[22,.95,.35,.8,1.4],[12,.75,.22,.7,2]]) { gl.uniform4f(snow.kind,n,speed,strong,move); gl.drawArrays(gl.POINTS,0,Math.round(n*n*some*w/h)); }
+}
+// Confetti for Party, one point per piece, in the same way: how many fit in the height of the screen, speed, how many of those there are, strength, how much they move with the view
+let paper = null;
+function drawPaper(w,h,t,camX,camY,alpha) {
+  if (!paper) { const prog = gl.createProgram(); for (const [k,s] of [[gl.VERTEX_SHADER,`uniform vec4 kind; uniform vec4 view; uniform vec2 cam; flat out vec4 tint; flat out vec4 lie; flat out float blur; uint seed; float next(){ seed = seed*747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed)*277803737u; return float((w >> 22u) ^ w)/4294967296.; }
+    void main(){ seed = uint(gl_VertexID)*7919u + uint(kind.x)*104729u; next(); float n = kind.x, a = next(), b = next(), c = next(), h = next(), k = next(), g = next(), A = view.x/view.y, t = view.z;
+      vec2 P = vec2(a*(A + .2) - .1 + .16/n*sin(t*(.5 + h*.6) + h*40.),fract(b + t*kind.y*(.7 + .6*c)/n/1.1)*1.1 - .05) - cam*kind.w;                       // they sway, turn and flip over as they fall
+      float turn = h*30. + t*(k-.5)*1.6, flip = cos(t*(1. + 1.4*g) + k*70.), px = 1./view.y, r = .140/n + 2.*px; gl_Position = vec4(P.x/A*2.-1.,1.-P.y*2.,0.,1.); gl_PointSize = 2.*r*view.y;
+      lie = vec4(cos(turn),sin(turn),.112/n/r,.070*max(abs(flip),.10)/n/r); blur = px/r; int i = int(next()*6.);
+      tint = vec4((i == 0 ? vec3(1.,.36,.55) : i == 1 ? vec3(1.,.80,.24) : i == 2 ? vec3(.25,.80,.95) : i == 3 ? vec3(.55,.42,1.) : i == 4 ? vec3(.45,.90,.50) : vec3(1.,.97,.92))*(.91 + .09*flip),kind.z*view.w); }`],
+    [gl.FRAGMENT_SHADER,'flat in vec4 tint, lie; flat in float blur; out vec4 o; void main(){ vec2 q = gl_PointCoord*2.-1.; q = vec2(q.x*lie.x + q.y*lie.y,q.y*lie.x - q.x*lie.y); vec2 d = abs(q) - lie.zw; o = vec4(tint.rgb,tint.a*smoothstep(blur,-blur,max(d.x,d.y))); }']]) { const s_ = gl.createShader(k); gl.shaderSource(s_,'#version 300 es\nprecision highp float;\n' + s); gl.compileShader(s_); if (!gl.getShaderParameter(s_,gl.COMPILE_STATUS)) console.error('confetti',gl.getShaderInfoLog(s_)); gl.attachShader(prog,s_); }
+    gl.linkProgram(prog); paper = {prog,kind:gl.getUniformLocation(prog,'kind'),view:gl.getUniformLocation(prog,'view'),cam:gl.getUniformLocation(prog,'cam')}; }
+  gl.useProgram(paper.prog); gl.uniform4f(paper.view,w,h,t,alpha); gl.uniform2f(paper.cam,camX,camY); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  for (const [n,speed,some,strong,move] of [[30,.9,.22,.85,.8],[20,.85,.26,.95,1.3],[12,.7,.30,1,2]]) { gl.uniform4f(paper.kind,n,speed,strong,move); gl.drawArrays(gl.POINTS,0,Math.round(n*n*some*w/h)); }
+}
+function draw(ms) {
+  const dt = last ? Math.min(0.1,(ms-last)/1000) : 0; last = ms; clock += dt; paint(dt);
+  const w = Math.round(innerWidth*devicePixelRatio), h = Math.round(innerHeight*devicePixelRatio);
+  if (canvas.width != w || canvas.height != h) { canvas.width = w; canvas.height = h; gl.viewport(0,0,w,h); }
+  const A = w/h;
+  for (let i = 0; i < 2; i++) look[i] += (mouse[i]-look[i])*Math.min(1,dt*1.5);
+  const x = Math.sin(clock*0.13)*0.75 + Math.sin(clock*0.047)*0.25 + look[0]*0.4, y = Math.sin(clock*0.09 + 1)*0.6 + look[1]*0.4;   // about 48 s per sway
+  const sway = Math.min(1,motion);
+  function show(name,alpha) { stage(name,w,h); const p = program(name), seen = name == 'space' ? drawSky(w,h,dt) : 0; gl.useProgram(p.prog); if (p.art) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D,p.art); } gl.uniform2f(p.size,w,h);
+    gl.uniform2f(p.cam,x*.022*sway,y*.014*sway); gl.uniform1fv(p.depth,ground.depth); gl.uniform3f(p.sun,...ground.sun); gl.uniform1f(p.shore,ground.shore);
+    const t = clock % 7200*motion; if (p.flash) { const f = drawFire(w,h,t); gl.useProgram(p.prog); gl.uniform4fv(p.flash,f); } gl.uniform1f(p.t,t); if (p.bat) { const k = .55/ground.sun[1], f = flock(t,(.92 - .5*A)*k,A*k); gl.uniform4fv(p.bat,f.bat); gl.uniform1iv(p.strips,f.strips); } if (p.heads) { const k = .55/ground.sun[1]; shower(t,(.92 - .5*A)*k,A*k); gl.uniform4fv(p.heads,heads); gl.uniform4fv(p.looks,looks); gl.uniform3fv(p.flare,flare); gl.uniform1iv(p.strips,strips); } gl.uniform1f(p.alpha,alpha); if (p.seen) gl.uniform1f(p.seen,seen); if (alpha < 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); } else gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLES,0,3); if (name == 'christmas' || name == 'confetti') (name == 'christmas' ? drawSnow : drawPaper)(w,h,t,x*.022*sway,y*.014*sway,alpha); }
+  if (fade < 1 && before != scene) { show(before,1); show(scene,fade); } else show(scene,1);
+  next();
+}
+function next() { clearTimeout(timer); if (!paused) timer = setTimeout(() => requestAnimationFrame(draw),fps >= 60 ? 0 : Math.max(0,1000/fps - 12)); }
+
+// Called by Lively
+function livelyPropertyListener(name,val) { try { localStorage[name] = val; } catch (e) {} if (name == 'palette') setPalette(val); if (name == 'fps') fps = +val || 30; if (name == 'motion') motion = val/100;
+  if (name == 'place') { const p = String(val).trim().split(/[\s,]+/).map(Number); if (p.length == 2 && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180) { place = p; if (heavens) heavens.at = -9; } } }
+function livelyWallpaperPlaybackChanged(data) { const p = JSON.parse(data).IsPaused; if (p == paused) return; paused = p; last = 0; if (paused) clearTimeout(timer); else if (ready) next(); }
+addEventListener('mousemove',e => mouse = [1-2*e.clientX/innerWidth,1-2*e.clientY/innerHeight]);
+
+let ready = false;
+let kept = null; try { kept = localStorage.palette; } catch (e) {}
+setPalette(kept || '2B2263 6B2E73 AB4086 F15F9A F7999D FFF6EE');
+try { for (const n of ['fps','motion','place']) if (localStorage[n] !== undefined) livelyPropertyListener(n,localStorage[n]); } catch (e) {}
+setInterval(() => { if (innerWidth > 200 && (innerHeight > innerWidth) != tall) location.reload(); },1000);        // Lively may open the page before it has its real size
+canvas.addEventListener('webglcontextlost',e => { e.preventDefault(); setTimeout(() => location.reload(),2000); });   // the graphics driver restarted
+if (location.search) fetch('palettes.json').then(r => r.json()).then(p => { const m = p[decodeURIComponent(location.search.slice(1))]; if (m) { now = null; setPalette([m.colors,m.sky,m.scene && 'scene:' + m.scene].filter(Boolean).join(' / ')); } });
+</script></body></html>

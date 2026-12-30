@@ -1,0 +1,20 @@
+{
+  "Android":        { "colors": "021407 063A12 0B7A1E 2FD12A A6F576 F6FFEC", "accent": "1FA322" },
+  "Aurora":         { "colors": "0B1033 2A2468 0F6F78 14C98C 8DF5B5 F2FFF6", "scene": "aurora", "accent": "12A878" },
+  "Bounce":         { "colors": "150F3C 3B2285 8A3AE0 E05AD8 5FD9F0 F4FFFF", "accent": "9A45E0" },
+  "Breath":         { "colors": "2A1608 5C2F0E A85A12 F0A028 FFD07A FFFAF0", "accent": "C87A14" },
+  "Christmas":      { "colors": "03130B 12432A 2C6E49 6FA585 BFDCC8 FFFFFF", "sky": "03120C 07291B 0E4530 2A6B4C 7FB495 E6F6EA", "scene": "christmas", "accent": "C8202C" },
+  "Colorloop":      { "colors": "2B1A70 7A24B8 E0327E FF8A2A FFE14A FFFDF0", "scene": "colorloop", "accent": "E0327E" },
+  "Fire":           { "colors": "1C0508 4F0A0C A81C0A F2560F FFB52E FFF6D0", "accent": "D8430C" },
+  "Fireworks":      { "colors": "060716 171440 33256E 5F449C A07AC8 FFF0FF", "sky": "070A1E 0F1438 211C58 432C78 8A4A9C FFFFFF", "scene": "fireworks", "accent": "D03A50" },
+  "Focus":          { "colors": "1B2B3A 3B5468 6F8FA6 A9C6D8 DCEBF3 FFFFFF", "accent": "5B86A6" },
+  "Forest":         { "colors": "06200F 0D4020 2A7031 7FAE2C D9D56A FFFBE0", "accent": "4E8F2A" },
+  "Halloween":      { "colors": "07040B 1E1024 40193A 7A2C22 CC6420 FFD49A", "sky": "06030C 130820 2C0F34 5E1C26 B84A18 FFC080", "scene": "halloween", "accent": "E8600A" },
+  "Magenta Flow":   { "colors": "2B2263 6B2E73 AB4086 F15F9A F7999D FFF6EE", "accent": "D0408C" },
+  "Meteor":         { "colors": "060B22 14245A 2A50B4 5A78F0 A9B8FF F8FAFF", "sky": "03051A 0B1140 2E2A8C 7A4FD8 B79CFF F8FAFF", "scene": "meteor", "accent": "4468E0" },
+  "Music":          { "colors": "0A0A2E 2B1470 8A1FB8 DC28F0 5EE8E0 F0FFFD", "accent": "B428D0" },
+  "Pacifica":       { "colors": "04143F 0A2F78 0B62B0 1FA6DC 8FE0EE F6FFFF", "accent": "1580C8" },
+  "Party":          { "colors": "1A0B3C 4A1480 B0208E FF4F86 FFB45C FFF6E0 -40", "scene": "confetti", "accent": "E02C90" },
+  "Space":          { "colors": "05061A 141244 33208A 6A3FD0 9FA8F5 F4F8FF", "scene": "space", "accent": "6A3FD0" },
+  "Ukrainian Flag": { "colors": "041D52 0A3F9E 1266CC 5AA9F0 FFD83D FFF8C8", "sky": "C98500 E09E08 F2B318 FFCB2E FFE066 FFF8C8", "accent": "1266CC" }
+}

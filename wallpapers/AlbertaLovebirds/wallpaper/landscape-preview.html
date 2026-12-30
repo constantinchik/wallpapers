@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!-- Workbench for the new landscape (landscape.js): both screens, every mood's colors, layers on and off, the photo on top. Just open it.
+     For pictures: ?shape=wide|tall&mood=Aurora&who=one&x=1&y=0 shows one screen without controls, held still. The photo is peyto-lake.jpg next to the README, not in git. -->
+<html lang="en"><head><meta charset="utf-8"><title>Landscape workbench</title><style>
+:root { color-scheme:dark; --bar:#15171c; --line:#2b2f38; --text:#e6e8ec; --dim:#9aa1ad; --on:#8fb7ff; }
+* { box-sizing:border-box; } html,body { margin:0; height:100%; background:#0b0c0f; color:var(--text); font:14px/1.4 "Segoe UI",system-ui,sans-serif; overflow:hidden; }
+body { display:flex; flex-direction:column; }
+#bar { display:flex; flex-wrap:wrap; gap:8px 22px; align-items:center; padding:10px 16px; background:var(--bar); border-bottom:1px solid var(--line); }
+#bar .group { display:flex; align-items:center; gap:8px; } #bar .name { color:var(--dim); }
+button,select { font:inherit; color:var(--text); background:#20242c; border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; } button:hover,select:hover { border-color:#4a5160; }
+button[aria-pressed=true] { background:#25344f; border-color:var(--on); } :focus-visible { outline:2px solid var(--on); outline-offset:1px; }
+input[type=range] { width:110px; accent-color:var(--on); } label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap; } input[type=checkbox] { accent-color:var(--on); margin:0; }
+#stage { flex:1; min-height:0; display:flex; justify-content:center; align-items:center; gap:18px; overflow:hidden; }
+.screen { position:relative; overflow:hidden; flex:none; } .screen[hidden] { display:none; } canvas { display:block; width:100%; height:100%; } .screen img { position:absolute; opacity:0; pointer-events:none; max-width:none; }
+#stage:fullscreen { background:#000; } body.bare #bar { display:none; }
+</style></head><body>
+<div id="bar">
+  <div class="group"><span class="name">Screen</span><button data-show="both">Both</button><button data-show="wide">Wide</button><button data-show="tall">Tall</button><button id="full" title="F">Full screen</button></div>
+  <div class="group"><span class="name">Mood</span><button id="prev" aria-label="Previous mood" title="Left arrow">&#8249;</button><select id="mood" aria-label="Mood"></select><button id="next" aria-label="Next mood" title="Right arrow">&#8250;</button></div>
+  <div class="group"><button id="move" title="Space">Moving</button><label><span class="name">Depth</span><input id="depth" type="range" min="0" max="2" step=".05" value="1"></label></div>
+  <div class="group"><label><span class="name">Photo on top</span><input id="photo" type="range" min="0" max="1" step=".01" value="0"></label></div>
+  <div class="group"><span class="name">People</span><button data-who="two">Both of you</button><button data-who="one">Just you</button></div>
+  <div class="group" id="layers"><span class="name">Layers</span></div>
+</div>
+<div id="stage"><div class="screen" id="wide"><canvas></canvas><img alt=""></div><div class="screen" id="tall"><canvas></canvas><img alt=""></div></div>
+<script src="landscape.js"></script><script>
+const $ = s => document.querySelector(s), q = new URLSearchParams(location.search), bare = q.has('shape');
+// colors / sky, copied from palettes.json: a page opened from the disk cannot read that file
+const Moods = {
+  'Magenta Flow':['2B2263 6B2E73 AB4086 F15F9A F7999D FFF6EE'], Android:['021407 063A12 0B7A1E 2FD12A A6F576 F6FFEC'], Aurora:['0B1033 2A2468 0F6F78 14C98C 8DF5B5 F2FFF6'], Bounce:['150F3C 3B2285 8A3AE0 E05AD8 5FD9F0 F4FFFF'],
+  Breath:['2A1608 5C2F0E A85A12 F0A028 FFD07A FFFAF0'], Christmas:['03130B 12432A 2C6E49 6FA585 BFDCC8 FFFFFF','03120C 07291B 0E4530 2A6B4C 7FB495 E6F6EA'], Colorloop:['2B1A70 7A24B8 E0327E FF8A2A FFE14A FFFDF0'], Fire:['1C0508 4F0A0C A81C0A F2560F FFB52E FFF6D0'],
+  Fireworks:['060716 171440 33256E 5F449C A07AC8 FFF0FF','070A1E 0F1438 211C58 432C78 8A4A9C FFFFFF'], Focus:['1B2B3A 3B5468 6F8FA6 A9C6D8 DCEBF3 FFFFFF'], Forest:['06200F 0D4020 2A7031 7FAE2C D9D56A FFFBE0'], Halloween:['07040B 1E1024 40193A 7A2C22 CC6420 FFD49A','06030C 130820 2C0F34 5E1C26 B84A18 FFC080'],
+  Meteor:['060B22 14245A 2A50B4 5A78F0 A9B8FF F8FAFF','03051A 0B1140 2E2A8C 7A4FD8 B79CFF F8FAFF'], Music:['0A0A2E 2B1470 8A1FB8 DC28F0 5EE8E0 F0FFFD'], Pacifica:['04143F 0A2F78 0B62B0 1FA6DC 8FE0EE F6FFFF'], Party:['1A0B3C 4A1480 B0208E FF4F86 FFB45C FFF6E0'],
+  Space:['05061A 141244 33208A 6A3FD0 9FA8F5 F4F8FF'], 'Ukrainian Flag':['041D52 0A3F9E 1266CC 5AA9F0 FFD83D FFF8C8','C98500 E09E08 F2B318 FFCB2E FFE066 FFF8C8'],
+  'Peyto (photo colors)':['0B1F33 1D4257 2F7288 45B5BF A6DEDC FBF6EA','5E86A8 86A9C0 B4C8D2 E3DFD6 F7E8D2 FFF9EE'], 'Dusk (extra)':['10132E 2C2A5C 5B4A8C A9709F F0A58E FFE9C9','1B2150 4A4584 9A6A9C EE9A86 FFC98F FFF1D0'] };
+const Names = ['Clouds','Far peaks','Right range','Right hills','Left mountains','Valley and lake','Forest ridge','Spruces','Ledge and people'];
+const state = {show:'both',mood:'Magenta Flow',moving:true,depth:1,photo:0,who:'two',shown:Names.map(() => true)};
+if (!bare) try { const old = JSON.parse(localStorage.landscape); if (old.shown.length == Names.length && Moods[old.mood]) Object.assign(state,old); } catch {}
+if (bare) { state.show = q.get('shape'); state.who = q.get('who') || 'two'; state.moving = false; document.body.classList.add('bare'); } if (Moods[q.get('mood')]) state.mood = q.get('mood');
+
+const vs = '#version 300 es\nvoid main(){ gl_Position = vec4(gl_VertexID == 1 ? 3. : -1.,gl_VertexID == 2 ? 3. : -1.,0,1); }';
+const fs = `#version 300 es
+precision highp float; out vec4 o; uniform sampler2D l0,l1,l2,l3,l4,l5,l6,l7,l8,colors; uniform vec2 size, cam; uniform vec3 sun; uniform float depth[9], shown[9], room;
+vec4 pick(sampler2D s, vec2 u, int k){ return texture(s,((u - cam*depth[k]) + room)/(1. + 2.*room))*shown[k]; }
+void main(){ vec2 u = vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/size; vec4 a = pick(l8,u,8); if (a.a < .996) a += pick(l7,u,7)*(1.-a.a);
+  if (a.a < .996) a += pick(l6,u,6)*(1.-a.a); if (a.a < .996) a += pick(l5,u,5)*(1.-a.a); if (a.a < .996) a += pick(l4,u,4)*(1.-a.a);
+  if (a.a < .996) a += pick(l3,u,3)*(1.-a.a); if (a.a < .996) a += pick(l2,u,2)*(1.-a.a); if (a.a < .996) a += pick(l1,u,1)*(1.-a.a);
+  vec2 d = (u-sun.xy)*vec2(size.x/size.y,1.); float r = length(d), up = clamp(u.y/sun.y,0.,1.), sky = .10 + .62*pow(up,1.5) + .28*exp(-r*r*9.); vec4 c = pick(l0,u,0); sky = mix(sky,c.r/max(c.a,.001)*.55 + sky*.55,c.a);
+  sky = mix(sky,1.,smoothstep(sun.z+.8/size.y,sun.z-.8/size.y,r));
+  vec3 s = texture(colors,vec2(clamp(sky,0.,1.)*.996 + .002,.75)).rgb, land = texture(colors,vec2(clamp(a.r/max(a.a,.001),0.,1.)*.996 + .002,.25)).rgb;
+  float n = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))); o = vec4(mix(s,land,a.a) + (n-.5)/255.,1); }`;
+
+class Screen {
+  constructor(name) { this.box = $('#' + name); this.tall = name == 'tall'; this.canvas = this.box.querySelector('canvas'); this.img = this.box.querySelector('img'); this.look = [0,0]; this.tex = [];
+    const gl = this.gl = this.canvas.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true}), p = this.prog = gl.createProgram();
+    for (const [k,s] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) { const x = gl.createShader(k); gl.shaderSource(x,s); gl.compileShader(x); if (!gl.getShaderParameter(x,gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); gl.attachShader(p,x); }
+    gl.linkProgram(p); gl.useProgram(p); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true); this.at = n => gl.getUniformLocation(p,n); this.at.cam = this.at('cam'); gl.uniform1i(this.at('colors'),9); gl.uniform1f(this.at('room'),.035); }
+  texture(unit) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0+unit); if (this.tex[unit]) return; gl.bindTexture(gl.TEXTURE_2D,this.tex[unit] = gl.createTexture()); for (const [k,v] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v); }
+  build(cssW,cssH) { const gl = this.gl, w = Math.round(cssW*devicePixelRatio), h = Math.round(cssH*devicePixelRatio), v = landscape.view(this.tall); this.box.style.width = cssW + 'px'; this.box.style.height = cssH + 'px'; if (bare) this.box.style.cssText = 'width:100vw;height:100vh';
+    const k = cssW/v.w; Object.assign(this.img.style,{left:-v.x*k + 'px',top:-v.y*k + 'px',width:1125*k + 'px'}); if (this.canvas.width == w && this.canvas.height == h && this.done == state.who) return;
+    this.canvas.width = w; this.canvas.height = h; gl.viewport(0,0,w,h); const layers = landscape(w,h,this.tall,state.who);
+    layers.forEach((l,i) => { this.texture(i); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,l.canvas); gl.uniform1i(this.at('l'+i),i); }); gl.uniform1fv(this.at('depth'),layers.map(l => l.depth)); gl.uniform2f(this.at('size'),w,h);
+    gl.uniform3f(this.at('sun'),(v.sun[0]-v.x)/v.w,(v.sun[1]-v.y)/v.h,v.sun[2]/v.h); this.done = state.who; }
+  paint() { const gl = this.gl, sets = Moods[state.mood], lut = new Uint8Array(2048);
+    for (let i = 0; i < 512; i++) { const c = (sets[i > 255 ? 1 : 0] || sets[0]).split(' ').map(h => [0,2,4].map(k => parseInt(h.substr(k,2),16))), x = i%256/255*5, n = Math.min(4,Math.floor(x)); for (let j = 0; j < 3; j++) lut[i*4+j] = c[n][j] + (c[n+1][j]-c[n][j])*(x-n); lut[i*4+3] = 255; }
+    this.texture(9); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,2,0,gl.RGBA,gl.UNSIGNED_BYTE,lut); gl.uniform1fv(this.at('shown'),state.shown.map(Number)); }
+  draw(t) { for (let i = 0; i < 2; i++) this.look[i] += (mouse[i]-this.look[i])*.05; const still = !state.moving || state.photo > 0, d = state.depth;
+    const x = bare ? +(q.get('x') || 0) : still ? 0 : Math.sin(t*.13)*.5 + this.look[0]*.6, y = bare ? +(q.get('y') || 0) : still ? 0 : Math.sin(t*.09 + 1)*.3 + this.look[1]*.5; this.gl.uniform2f(this.at.cam,x*.030*d,y*.016*d); this.gl.drawArrays(this.gl.TRIANGLES,0,3); }
+}
+const screens = {wide:new Screen('wide'),tall:new Screen('tall')}, mouse = [0,0], visible = () => state.show == 'both' ? ['wide','tall'] : [state.show];
+function layout() { const W = $('#stage').clientWidth, H = $('#stage').clientHeight, both = state.show == 'both', pad = bare || document.fullscreenElement ? 0 : 16, w = W-2*pad, h = H-2*pad, on = visible(); for (const n in screens) screens[n].box.hidden = !on.includes(n);
+  // side by side both get the same height, as large as fits
+  if (both) { const s = Math.floor(Math.min(h,(w-18)/(16/9+9/16))); screens.wide.build(Math.round(s*16/9),s); screens.tall.build(Math.round(s*9/16),s); } else { const a = state.show == 'tall' ? 9/16 : 16/9, s = Math.min(h,w/a); screens[state.show].build(Math.round(s*a),Math.round(s)); } }
+function update(size) { if (size) layout(); for (const n of visible()) { screens[n].paint(); screens[n].img.style.opacity = state.photo; } $('#mood').value = state.mood; $('#move').textContent = state.moving ? 'Moving' : 'Still'; $('#move').setAttribute('aria-pressed',state.moving); $('#depth').value = state.depth; $('#photo').value = state.photo;
+  document.querySelectorAll('[data-show]').forEach(b => b.setAttribute('aria-pressed',b.dataset.show == state.show)); document.querySelectorAll('[data-who]').forEach(b => b.setAttribute('aria-pressed',b.dataset.who == state.who)); document.querySelectorAll('#layers input').forEach((c,i) => c.checked = state.shown[i]); if (!bare) try { localStorage.landscape = JSON.stringify(state); } catch {} }
+const step = by => { const n = Object.keys(Moods); state.mood = n[(n.indexOf(state.mood) + by + n.length)%n.length]; update(); }, set = (key,value,size) => { state[key] = value; update(size); }, full = () => document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen();
+
+for (const n in Moods) $('#mood').add(new Option(n)); Names.forEach((n,i) => { const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.onchange = () => { state.shown[i] = c.checked; update(); }; l.append(c,n); $('#layers').append(l); });
+document.querySelectorAll('[data-show]').forEach(b => b.onclick = () => set('show',b.dataset.show,true)); document.querySelectorAll('[data-who]').forEach(b => b.onclick = () => set('who',b.dataset.who,true)); $('#mood').onchange = e => set('mood',e.target.value); $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1); $('#move').onclick = () => set('moving',!state.moving);
+$('#depth').oninput = e => set('depth',+e.target.value); $('#photo').oninput = e => set('photo',+e.target.value); $('#full').onclick = full;
+addEventListener('keydown',e => { if (e.target.matches('input,select') || (e.key == ' ' && e.target.matches('button'))) return; const a = {ArrowLeft:() => step(-1),ArrowRight:() => step(1),' ':() => set('moving',!state.moving),f:full}[e.key]; if (a) { e.preventDefault(); a(); } });
+$('#stage').addEventListener('mousemove',e => { mouse[0] = 1-2*e.clientX/innerWidth; mouse[1] = 1-2*e.clientY/innerHeight; }); let wait; addEventListener('resize',() => { clearTimeout(wait); wait = setTimeout(() => update(true),200); });
+if (!bare) for (const n in screens) { const i = screens[n].img; i.onerror = () => { $('#photo').disabled = true; $('#photo').title = 'peyto-lake.jpg is missing'; }; i.src = '../peyto-lake.jpg'; }
+const frame = ms => { for (const n of visible()) screens[n].draw(ms/1000); requestAnimationFrame(frame); }; update(true); frame(0); console.log('ready'); for (const n of visible()) { const e = screens[n].gl.getError(); if (e) console.error('graphics error ' + e); }
+</script></body></html>
