@@ -12,6 +12,15 @@ An animated parallax wallpaper in 18 moods, made from a combination of photos we
 
 The mood comes from outside. Set it in Lively ("Customize", "palette") or from a program with `Lively.exe setprop`. The value is a mood's `colors` from `wallpaper/palettes.json`, then ` / ` and its `sky`, then ` / scene:` and its `scene`, where it has them.
 
+## Show it on a Mac
+
+As a screen saver. Needs Xcode or its command line tools.
+
+1. `macos/install.sh` builds and installs it for the current user. Run it again after changing the page.
+2. Choose "Alberta Lovebirds" in System Settings, under the screen saver settings.
+
+It shows the mood named in `~/Library/Application Support/AlbertaLovebirds/mood`, and follows changes while it runs. Without that file it shows Aurora. A program that keeps the file in step with Home Assistant, and also shows this wallpaper on the desktop, is in my `mood-sync` repo.
+
 ## Gallery
 
 [Each mood with a description](docs/previews/README.md)
@@ -64,6 +73,7 @@ Not real: the view faces where the Milky Way stands best, not where the lake lie
 |---|---|
 | `wallpaper/` | The page Lively shows, the landscape, the sky data and `palettes.json`, the colors of each mood |
 | `install-wallpaper.ps1` | Shows it in Lively |
+| `macos/` | The Mac screen saver and its installer |
 | `make-previews.ps1` | Draws the still pictures and GIFs in `docs/previews/` (needs Edge and ffmpeg) |
 | `build-sky.ps1` | Rebuilds the star data for Space (needs ffmpeg) |
 | `docs/previews/` | The pictures, and a page that describes each mood |
